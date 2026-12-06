@@ -3319,14 +3319,15 @@ def _check_fraction(value: float, name: str, example: str) -> None:
 #
 # Source: IAAO Standard on Ratio Studies (2026), Table 10.2 ("Demonstration
 # Ratio Study Report"), Section 10.1.2 (what a report shows) and Section 8.1.3
-# (the MAPE, MdAPE and coefficient of concentration).
+# (the MAPE, MdAPE and coefficient of concentration). The SMAPE, PE10 and PE20
+# are from AVM testing, not the Standard.
 # ---------------------------------------------------------------------------
 
 _NOT_CALCULATED = "not calculated"
 _PRB_LABEL = "PRB (t-value)"
 _SUMMARY_SOURCE = (
     "IAAO Standard on Ratio Studies (2026): Table 10.2's statistics; the MAPE, MdAPE and coefficient of "
-    "concentration, Section 8.1.3. PE10 and PE20 are from AVM testing, not the Standard."
+    "concentration, Section 8.1.3. The SMAPE, PE10 and PE20 are from AVM testing, not the Standard."
 )
 _TRIMMED_NOTE = "Trimmed and untrimmed statistics are not directly comparable (Appendix C.6)."
 
@@ -3393,6 +3394,10 @@ class RatioStudySummary:
     mape, mdape : float
         The mean and median absolute percentage errors against the sale
         prices, in percent (Section 8.1.3).
+    smape : float
+        The symmetric mean absolute percentage error, in percent from 0 to
+        200: each error relative to the average of the sale price and the
+        appraised value (AVM practice; added in 0.3.1).
     pe10, pe20 : float
         The percentages of sales appraised within +-10% and +-20% of their
         sale prices (AVM practice).
@@ -3459,6 +3464,7 @@ class RatioStudySummary:
     coefficient_of_concentration: float
     mape: float
     mdape: float
+    smape: float
     pe10: float
     pe20: float
     vei: float
@@ -3754,6 +3760,7 @@ def _summary_rows(summary: RatioStudySummary) -> List[_SummaryRow]:
 
     add("Accuracy", "MAPE", r.mape, _number_text(r.mape, 2, "%"))
     add("Accuracy", "MdAPE", r.mdape, _number_text(r.mdape, 2, "%"))
+    add("Accuracy", "SMAPE", r.smape, _number_text(r.smape, 2, "%"))
     add("Accuracy", "PE10 (within ±10% of the sale price)", r.pe10, _number_text(r.pe10, 1, "%"))
     add("Accuracy", "PE20 (within ±20% of the sale price)", r.pe20, _number_text(r.pe20, 1, "%"))
 
@@ -3788,8 +3795,9 @@ def Ratio_Study_Summary(
     valuation (the median, mean and weighted mean ratios) and the COD, each
     with its confidence interval; the VEI, PRB and PRD; and whether the
     ratios are normally distributed. It adds the measures of Section 8.1.3
-    (the coefficient of concentration, MAPE and MdAPE) and PE10 / PE20. With
-    a ``property_type``, the COD is also tested against the Standard's range
+    (the coefficient of concentration, MAPE and MdAPE), and the SMAPE, PE10
+    and PE20 from the testing of valuation models. With a
+    ``property_type``, the COD is also tested against the Standard's range
     (``COD_Conclusion``).
 
     It returns a ``RatioStudySummary``, which shows itself as a table: in a
@@ -3803,6 +3811,10 @@ def Ratio_Study_Summary(
        under the same names in lower case (``'COD_Lower'`` is
        ``summary.cod_lower``; ``'Weighted_Mean'`` is
        ``summary.weighted_mean_ratio``).
+
+    .. versionchanged:: 0.3.1
+       The SMAPE (``summary.smape``), after the MdAPE in the table and in
+       ``to_frame()``: the rows after it move down by one.
 
     Parameters
     ----------
@@ -3895,8 +3907,8 @@ def Ratio_Study_Summary(
     See Also
     --------
     Median_Ratio, Mean_Ratio, Weighted_Mean_Ratio, COD, PRD, PRB, VEI,
-    Normality_Test, MAPE, MdAPE, Coefficient_of_Concentration, PE : each
-        statistic on its own, with its formula and options.
+    Normality_Test, MAPE, MdAPE, SMAPE, Coefficient_of_Concentration, PE :
+        each statistic on its own, with its formula and options.
     COD_Conclusion : the COD's verdict, with the Appendix D.8 tolerance test
         as another method.
     Ratio_Study_Summary_Trimmed, Ratio_Study_Summary_Trimmed_FDOR : the same
@@ -3911,13 +3923,13 @@ def Ratio_Study_Summary(
 
     **Rounding.** The table rounds as Table 10.2 does: ratios to 4 decimals,
     the COD to 2 (its interval to 3), the VEI to 2, the PRB to 4 and its
-    t-value to 3, the PRD to 3, dollars to whole dollars; the MAPE and MdAPE
-    to 2 decimals, the percentages of sales to 1. For the Standard's 54
-    example sales (Table 10.1) it shows every value of Table 10.2 except
-    two, which differ by one unit in the last digit because the Standard
-    rounded differently: the average sale price, $537,418.52, shows as
-    $537,419 (Table 10.2: $537,418), and the PRB's lower limit, 0.086457, as
-    0.0865 (Table 10.2: 0.0864, from a t-value rounded to 3 decimals).
+    t-value to 3, the PRD to 3, dollars to whole dollars; the MAPE, MdAPE
+    and SMAPE to 2 decimals, the percentages of sales to 1. For the
+    Standard's 54 example sales (Table 10.1) it shows every value of Table
+    10.2 except two, which differ by one unit in the last digit because the
+    Standard rounded differently: the average sale price, $537,418.52, shows
+    as $537,419 (Table 10.2: $537,418), and the PRB's lower limit, 0.086457,
+    as 0.0865 (Table 10.2: 0.0864, from a t-value rounded to 3 decimals).
 
     **The results:**
 
@@ -3946,11 +3958,11 @@ def Ratio_Study_Summary(
       (Section 11.1), is measured against the legally required level, which
       the summary cannot know. Compare the intervals with your legal level.
 
-    **Accuracy.** The MAPE, MdAPE, PE10 and PE20 measure each appraised value
-    against its sale price, so they combine the level and the uniformity:
-    at a median ratio of 0.87, even perfectly uniform appraisals have a MAPE
-    of 13%. The coefficient of concentration and the COD measure uniformity
-    around the median.
+    **Accuracy.** The MAPE, MdAPE, SMAPE, PE10 and PE20 measure each
+    appraised value against its sale price, so they combine the level and
+    the uniformity: at a median ratio of 0.87, even perfectly uniform
+    appraisals have a MAPE of 13%. The coefficient of concentration and the
+    COD measure uniformity around the median.
 
     Examples
     --------
@@ -3989,7 +4001,7 @@ def _ratio_study_summary(
         weighted_mean_lower, weighted_mean_upper = _weighted_mean_interval(y, x, confidence_level)
         cod_lower, cod_upper = _cod_interval(y, x, confidence_level)
         concentration = Coefficient_of_Concentration(y, x)
-        mape, mdape = MAPE(y, x), MdAPE(y, x)
+        mape, mdape, smape = MAPE(y, x), MdAPE(y, x), SMAPE(y, x)
         pe10, pe20 = PE(y, x), PE(y, x, within=20)
         prd = PRD(y, x)
         regression = _prb_regression(sale_price, appraised_value)  # as PRB fits it, once for all its values
@@ -4029,6 +4041,7 @@ def _ratio_study_summary(
         coefficient_of_concentration=concentration,
         mape=mape,
         mdape=mdape,
+        smape=smape,
         pe10=pe10,
         pe20=pe20,
         vei=float(vei.vei),
@@ -4539,6 +4552,9 @@ def Ratio_Study_Summary_Trimmed(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       The SMAPE row, as in ``Ratio_Study_Summary``.
+
     Parameters
     ----------
     y : array-like
@@ -4639,6 +4655,9 @@ def Ratio_Study_Summary_Trimmed_FDOR(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       The SMAPE row, as in ``Ratio_Study_Summary``.
+
     Parameters
     ----------
     y : array-like
@@ -4720,6 +4739,7 @@ _STABILITY_METRICS = (
     ("Coefficient of concentration (±15%)", "{:.1f}%", True),
     ("MAPE", "{:.2f}%", True),
     ("MdAPE", "{:.2f}%", True),
+    ("SMAPE", "{:.2f}%", True),
     ("PE10", "{:.1f}%", True),
     ("PE20", "{:.1f}%", True),
     ("PRD", "{:.3f}", True),
@@ -4740,6 +4760,7 @@ def _stability_calculations() -> dict:
         "Coefficient of concentration (±15%)": Coefficient_of_Concentration,
         "MAPE": MAPE,
         "MdAPE": MdAPE,
+        "SMAPE": SMAPE,
         "PE10": PE,
         "PE20": lambda y, x: PE(y, x, within=20),
         "PRD": PRD,
@@ -4759,7 +4780,8 @@ class MetricStabilityResult:
     a table with a coloured circle and a word for each metric's stability;
     ``print(result)`` shows the same table as text (the words only). The
     metrics are those of the IAAO Standard on Ratio Studies (2026), Table
-    10.2 and Section 8.1.3, plus PE10 / PE20, RMSE and R-squared.
+    10.2 and Section 8.1.3, plus the SMAPE, PE10 / PE20, RMSE and
+    R-squared.
 
     .. versionadded:: 0.3.0
 
@@ -5036,6 +5058,9 @@ def Metric_Stability_Check(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       The SMAPE, after the MdAPE: the rows after it move down by one.
+
     Parameters
     ----------
     y : array-like
@@ -5089,11 +5114,12 @@ def Metric_Stability_Check(
     Notes
     -----
     The metrics, in this order: the median, mean and weighted mean ratios,
-    the COD, the coefficient of concentration (±15%), the MAPE, MdAPE, PE10
-    and PE20, the PRD, PRB and VEI, the RMSE and R-squared. Each is
-    calculated by its own function. The PRB and VEI cross 0, so their range
-    is absolute and they are not rated; neither is any metric with a fold
-    value at or below 0 (R-squared can be negative) or not calculated.
+    the COD, the coefficient of concentration (±15%), the MAPE, MdAPE,
+    SMAPE, PE10 and PE20, the PRD, PRB and VEI, the RMSE and R-squared.
+    Each is calculated by its own function. The PRB and VEI cross 0, so
+    their range is absolute and they are not rated; neither is any metric
+    with a fold value at or below 0 (R-squared can be negative) or not
+    calculated.
 
     **Folds vary more than the whole study.** Each fold holds only
     1 / ``n_folds`` of the sales, so its metrics carry more sampling noise:
