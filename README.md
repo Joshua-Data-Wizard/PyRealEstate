@@ -30,8 +30,8 @@ function's documentation names the section it follows.
 - **Confidence intervals** for the median, mean and weighted mean ratios and the COD (Appendix D), and a PASS / FAIL
   test of the COD against the Standard's range for your property type (Tables 11.1 and 11.2).
 - **Vertical equity:** the 2026 Vertical Equity Indicator (VEI, Appendix E) with its charts, the PRB and the PRD.
-- **Model accuracy:** MAPE, MdAPE, PE10 / PE20, RMSE and R², and a **metric stability check** that shows which of them
-  a few unusual sales are pushing around.
+- **Model accuracy:** MAPE, MdAPE, SMAPE, PE10 / PE20, RMSE and R², and a **metric stability check** that shows
+  which of them a few unusual sales are pushing around.
 - **Sales chasing:** Appendix B's detection techniques, with charts, in their own module.
 - **Outlier trimming:** the Standard's IQR method (Appendix C) and the Florida Department of Revenue's ratio limits,
   with trimmed versions of the summary for side-by-side comparison.
@@ -86,6 +86,7 @@ Here is the summary of the Standard's own 54 example sales (its Table 10.1), as 
 | **Accuracy** | | | |
 | MAPE | 23.63% | | |
 | MdAPE | 23.96% | | |
+| SMAPE | 26.69% | | |
 | PE10 (within ±10% of the sale price) | 18.5% | | |
 | PE20 (within ±20% of the sale price) | 44.4% | | |
 | **Vertical equity** | | | |
@@ -146,6 +147,7 @@ Standard does not call it significant.*
 
 ```python
 rem.MAPE(y, x), rem.MdAPE(y, x)           # average and typical error, as a % of the sale price
+rem.SMAPE(y, x)                           # symmetric: twice or half the price is the same error
 rem.PE(y, x), rem.PE(y, x, within=20)     # PE10 and PE20: share of values within 10% / 20% of the price
 rem.RMSE(y, x), rem.R_Squared(y, x)       # dollar-based: dominated by the most expensive sales
 
@@ -268,8 +270,8 @@ bottom.
   Python's standard library (most in exact fractions), and compared with the library on thousands of samples.
 - **About 3,700 tests, at both ends of what is supported:** Python 3.10 with every dependency at its oldest supported
   version, and Python 3.13 with the newest.
-- **Where the Standard is silent, it says so.** When a statistic is not in the Standard (MAPE's formula, PE10, RMSE),
-  or a choice had to be made (the B.3 split-sample test), the documentation says so plainly.
+- **Where the Standard is silent, it says so.** When a statistic is not in the Standard (MAPE's formula, SMAPE, PE10,
+  RMSE), or a choice had to be made (the B.3 split-sample test), the documentation says so plainly.
 
 ## 📚 Documentation
 
