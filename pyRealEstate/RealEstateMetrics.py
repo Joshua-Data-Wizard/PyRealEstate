@@ -1,11 +1,12 @@
 """
 Ratio-study statistics for mass appraisal: the median, mean and weighted
 mean sale ratios and the COD, each with its confidence interval; whether the
-COD meets the Standard for a property type; the MAPE, MdAPE, coefficient of
-concentration and PE10 / PE20; the RMSE and R-squared; the PRD, PRB, VEI; a
-test of normality; the Kruskal-Wallis and Mann-Whitney tests; outlier trimming
-(Appendix C); the ratio study summary of them all, untrimmed or trimmed; and a
-check of how stable each metric is across folds of the sales.
+COD meets the Standard for a property type; the MAPE, MdAPE, SMAPE,
+coefficient of concentration and PE10 / PE20; the RMSE and R-squared; the
+PRD, PRB, VEI; a test of normality; the Kruskal-Wallis and Mann-Whitney
+tests; outlier trimming (Appendix C); the ratio study summary of them all,
+untrimmed or trimmed; and a check of how stable each metric is across folds
+of the sales.
 
 Argument convention used by every function in this module::
 
@@ -1685,7 +1686,8 @@ def COD_Conclusion(
 # ---------------------------------------------------------------------------
 # Other measures of variability (Standard on Ratio Studies 2026, Section
 # 8.1.3): the MAPE, the MdAPE and the coefficient of concentration; and
-# PE10 / PE20, from the testing of automated valuation models
+# PE10 / PE20 and the SMAPE, from the testing of valuation models (not in
+# the Standard)
 # ---------------------------------------------------------------------------
 
 def _absolute_percentage_errors(y: Any, x: Any) -> np.ndarray:
@@ -1768,6 +1770,8 @@ def MAPE(y: np.ndarray, x: np.ndarray) -> float:
     See Also
     --------
     MdAPE : the typical error, less affected by a few very wrong values.
+    SMAPE : the error relative to the average of the price and the value:
+        twice and half the price count the same, and no sale scores over 200.
     PE : the percentage of sales appraised within +-10% (or another width)
         of their sale price.
     COD : uniformity, measured around the median ratio instead of the sale
@@ -1870,6 +1874,108 @@ def MdAPE(y: np.ndarray, x: np.ndarray) -> float:
     >>> rem.MdAPE([100_000] * 3, [90_000, 104_000, 120_000])  # errors of 10%, 4%, 20%: 10.0
     """
     return float(np.median(_absolute_percentage_errors(y, x)))
+
+
+def SMAPE(y: np.ndarray, x: np.ndarray) -> float:
+    """
+    Symmetric Mean Absolute Percentage Error (SMAPE): how far, on average,
+    appraised values are from their sale prices, counting an appraisal at
+    twice the price and one at half the price as the same error.
+
+    Each sale's error is the difference between its appraised value and its
+    sale price as a percentage of their average, so it runs from 0 to 200.
+    It is not a measure of the IAAO Standard on Ratio Studies (2026), whose
+    measures of accuracy are the MAPE and MdAPE (Section 8.1.3); it is common
+    in testing valuation models.
+
+    .. versionadded:: 0.3.1
+
+    Parameters
+    ----------
+    y : array-like
+        Sale prices (numpy array, list, or pandas Series).
+    x : array-like
+        Appraised / model-predicted values, in the same order as ``y``.
+
+    Returns
+    -------
+    float
+        The SMAPE, as a percentage from 0 to 200 (e.g. 8.5 means 8.5%).
+
+    Raises
+    ------
+    ValueError
+        If the inputs differ in length, are empty, or are not numbers.
+
+    Warns
+    -----
+    DataQualityWarning
+        If sales are left out or appraised values look unusual (see "Data
+        checks" in the module documentation). An appraised value of 0 or less
+        is kept, as the largest possible error, 200%.
+
+    See Also
+    --------
+    MAPE : the error as a percentage of the sale price.
+    MdAPE : the typical error, least affected by a few very wrong values.
+    COD : uniformity, measured around the median ratio instead of the sale
+        price.
+
+    Notes
+    -----
+    Formula. The Standard has no SMAPE; this is its usual definition::
+
+        error of a sale = 100 * |appraised value - sale price|
+                              / ((|sale price| + |appraised value|) / 2)
+        SMAPE           = mean(error)
+
+    For a positive appraised value the error depends on the sale ratio
+    alone (r = x / y): 200 * |r - 1| / (1 + r), which is exactly
+    200 * tanh(|ln r| / 2).
+
+    **Symmetric in ratios.** A ratio of 2.0 and a ratio of 0.5 both score
+    66.67. The MAPE scores them 100 and 50: it counts over-appraisal by a
+    factor more heavily than under-appraisal by the same factor. Over- and
+    under-assessment shift the tax burden equally, which is the argument
+    for SMAPE's symmetry.
+
+    **Not symmetric in dollars.** $10 over on a $100 sale scores 9.52; $10
+    under scores 10.53. This is the main criticism of SMAPE in the
+    literature: the same fact, seen in dollars instead of ratios.
+
+    **Bounded.** No sale can score more than 200, so one wild value moves
+    the SMAPE far less than the MAPE (which has no upper limit), though
+    more than the MdAPE. Among 99 sales appraised within 5% of their price,
+    one appraised at 20 times its price moves the SMAPE from 2.73 to 4.51,
+    and the MAPE from 2.73 to 21.70.
+
+    **Either argument order.** For positive values the formula doesn't
+    change when the sale prices and appraised values swap places (the MAPE
+    does).
+
+    **Level and uniformity together.** Like the MAPE, and unlike the COD,
+    the SMAPE is centered on a ratio of 1.00, not on the median ratio: a
+    roll valued uniformly 10% low has a COD of 0 but a SMAPE of 10.53. On
+    tightly clustered ratios with a median near 1.00, the SMAPE, MAPE and
+    COD are nearly the same number. For the Standard's 54 example sales
+    (Table 10.1), the SMAPE is 26.69% (MAPE 23.63%).
+
+    **Other definitions.** Some software divides by |y| + |x| without
+    halving it, which gives half this value (0 to 100). Compare like with
+    like.
+
+    Examples
+    --------
+    >>> from pyRealEstate import RealEstateMetrics as rem
+    >>> rem.SMAPE(sales["Sale_Price"], sales["Appraised_Value"])
+    >>> rem.SMAPE([100_000, 100_000], [200_000, 50_000])  # twice and half the price: 66.67
+    """
+    y, x = _sales_pairs(y, x)
+    sale_price, appraised_value = y.astype(float), x.astype(float)
+    # Each sale's error relative to the average of its price and its value. The |x| keeps an appraised value of
+    # 0 or less (kept by the data checks) at an error of exactly 2, the largest possible.
+    errors = np.abs(appraised_value - sale_price) / ((np.abs(sale_price) + np.abs(appraised_value)) / 2)
+    return float(100 * np.mean(errors))
 
 
 def Coefficient_of_Concentration(y: np.ndarray, x: np.ndarray, within: float = 15.0) -> float:
