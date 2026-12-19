@@ -4793,8 +4793,11 @@ _STABILITY_METRICS = (
 )
 
 
-def _stability_calculations() -> dict:
-    """Each metric's own function (looked up when called: VEI is defined further down the module)."""
+def _stability_calculations(ranking_method: str) -> dict:
+    """
+    Each metric's own function (looked up when called: VEI is defined further
+    down the module), the VEI with the caller's ranking method.
+    """
     return {
         "Median ratio": Median_Ratio,
         "Mean ratio": Mean_Ratio,
@@ -4808,7 +4811,7 @@ def _stability_calculations() -> dict:
         "PE20": lambda y, x: PE(y, x, within=20),
         "PRD": PRD,
         "PRB": PRB,
-        "VEI": lambda y, x: VEI(y, x).vei,
+        "VEI": lambda y, x: VEI(y, x, ranking_method=ranking_method).vei,
         "RMSE": RMSE,
         "R-squared": R_Squared,
     }
@@ -4857,6 +4860,11 @@ class MetricStabilityResult:
     stratified : bool
     n_strata : int or None
         The number of groups the folds were stratified by.
+    ranking_method : str
+        How the VEI's value groups were formed, 'R7' or 'R6' (Appendix E.5;
+        added in 0.3.1). The table, ``print()`` and ``to_frame()`` name it on
+        the VEI's row ("VEI (R7 ranking)"); ``values``, ``range_percent``,
+        ``range_absolute`` and ``stability`` keep the key "VEI".
 
     Examples
     --------
@@ -4880,6 +4888,7 @@ class MetricStabilityResult:
     random_state: Optional[int]
     stratified: bool
     n_strata: Optional[int]
+    ranking_method: str
 
     def __repr__(self) -> str:
         unstable = [name for name, band in self.stability.items() if band in _STABILITY_BANDS[2:]]
@@ -4912,6 +4921,10 @@ class MetricStabilityResult:
             "more than the whole study's: ranges roughly halve each time the sales per fold quadruple."
         )
 
+    def _label(self, name: str) -> str:
+        """A metric's label where people read it: the VEI names its ranking method (the key stays "VEI")."""
+        return f"VEI ({self.ranking_method} ranking)" if name == "VEI" else name
+
     def _rows(self, symbols: bool) -> List[List[str]]:
         """The table's cells: the metric, its values, its range and its stability."""
         rows = []
@@ -4925,7 +4938,8 @@ class MetricStabilityResult:
             else:
                 range_text = _NOT_CALCULATED
             band = self.stability[name]
-            rows.append([name, *cells, range_text, f"{_STABILITY_SYMBOLS[band]} {band}" if symbols else band])
+            rows.append([self._label(name), *cells, range_text,
+                         f"{_STABILITY_SYMBOLS[band]} {band}" if symbols else band])
         return rows
 
     def __str__(self) -> str:
@@ -4997,7 +5011,9 @@ class MetricStabilityResult:
         -------
         pandas.DataFrame
             The columns of ``values`` (``All sales``, ``Fold 1``, ...), then
-            ``Range_Percent``, ``Range_Absolute`` and ``Stability``.
+            ``Range_Percent``, ``Range_Absolute`` and ``Stability``; one row
+            per metric, labelled as in the table (the VEI's row names its
+            ranking method, "VEI (R7 ranking)").
 
         Examples
         --------
@@ -5008,7 +5024,7 @@ class MetricStabilityResult:
         frame["Range_Percent"] = self.range_percent
         frame["Range_Absolute"] = self.range_absolute
         frame["Stability"] = self.stability
-        return frame
+        return frame.rename(index=self._label)
 
 
 def _number_cell(value_format: str, value: float) -> str:
@@ -5085,6 +5101,8 @@ def Metric_Stability_Check(
     cutoffs: Tuple[float, float, float] = (5.0, 15.0, 35.0),
     random_state: Optional[int] = 0,
     stratify: Any = None,
+    *,
+    ranking_method: str = "R7",
 ) -> MetricStabilityResult:
     """
     How much does each metric move across random folds of the sales?
@@ -5102,7 +5120,10 @@ def Metric_Stability_Check(
     .. versionadded:: 0.3.0
 
     .. versionchanged:: 0.3.1
-       The SMAPE, after the MdAPE: the rows after it move down by one.
+       The SMAPE, after the MdAPE: the rows after it move down by one. The
+       ``ranking_method`` option for the VEI; the VEI's row names it in the
+       table, ``print()`` and ``to_frame()`` ("VEI (R7 ranking)", which was
+       "VEI").
 
     Parameters
     ----------
@@ -5125,6 +5146,12 @@ def Metric_Stability_Check(
         the neighborhood or value class), to stratify the folds: each fold
         gets an even share of every group. A missing label is a group of its
         own, so stratifying never changes which sales are used.
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales (Appendix E.5), as in
+        ``VEI``: R7 is the Standard's worked example and the default in Python
+        (numpy), R and Excel; R6 the default in SPSS and NCSS. Use the method
+        of the VEI you report, so its stability is that VEI's. Upper or lower
+        case is fine. On folds of 50 sales or fewer the two give the same VEI.
 
     Returns
     -------
@@ -5138,8 +5165,9 @@ def Metric_Stability_Check(
     ------
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if an
-        option is wrong; if ``stratify`` has another length; or if there are
-        fewer usable sales than folds. The options are checked first.
+        option is wrong (``ranking_method`` not "R6" or "R7" included); if
+        ``stratify`` has another length; or if there are fewer usable sales
+        than folds. The options are checked first.
 
     Warns
     -----
@@ -5158,11 +5186,11 @@ def Metric_Stability_Check(
     -----
     The metrics, in this order: the median, mean and weighted mean ratios,
     the COD, the coefficient of concentration (±15%), the MAPE, MdAPE,
-    SMAPE, PE10 and PE20, the PRD, PRB and VEI, the RMSE and R-squared.
-    Each is calculated by its own function. The PRB and VEI cross 0, so
-    their range is absolute and they are not rated; neither is any metric
-    with a fold value at or below 0 (R-squared can be negative) or not
-    calculated.
+    SMAPE, PE10 and PE20, the PRD, PRB and VEI (by ``ranking_method``), the
+    RMSE and R-squared. Each is calculated by its own function. The PRB and
+    VEI cross 0, so their range is absolute and they are not rated; neither
+    is any metric with a fold value at or below 0 (R-squared can be
+    negative) or not calculated.
 
     **Folds vary more than the whole study.** Each fold holds only
     1 / ``n_folds`` of the sales, so its metrics carry more sampling noise:
@@ -5203,10 +5231,13 @@ def Metric_Stability_Check(
     >>> print(result)
     >>> rem.Metric_Stability_Check(sales["Sale_Price"], sales["Model_Value"],
     ...                            n_folds=10, stratify=sales["Neighborhood"])
+    >>> rem.Metric_Stability_Check(sales["Sale_Price"], sales["Model_Value"],
+    ...                            ranking_method="R6")   # the VEI as SPSS groups the sales
     """
     _check_n_folds(n_folds)
     cutoffs = _check_cutoffs(cutoffs)
     _check_random_state(random_state)
+    ranking_method = _check_ranking_method(ranking_method)
     labels = None if stratify is None else _group_labels(y, stratify)  # its length is checked before the data
 
     sale_price, appraised_value, rows, kept = _sales_pairs(y, x, return_rows=True)
@@ -5224,7 +5255,7 @@ def Metric_Stability_Check(
 
     # Every metric on all the sales and on each fold. The data checks above reported each problem once; the
     # metrics' own checks of the same sales would repeat them, fold after fold.
-    calculations = _stability_calculations()
+    calculations = _stability_calculations(ranking_method)
     columns = ["All sales", *(f"Fold {k}" for k in range(1, n_folds + 1))]
     samples = [(sale_price, appraised_value)] + [
         (sale_price[fold == k], appraised_value[fold == k]) for k in range(1, n_folds + 1)
@@ -5270,6 +5301,7 @@ def Metric_Stability_Check(
         random_state=random_state,
         stratified=strata is not None,
         n_strata=None if strata is None else len(_group_order(strata)),
+        ranking_method=ranking_method,
     )
 
 
