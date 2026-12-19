@@ -1379,9 +1379,75 @@ def COD_Upper(y: np.ndarray, x: np.ndarray, confidence_level: float = 0.90) -> f
 
 # ---------------------------------------------------------------------------
 # Does the COD meet the Standard? (Section 11.2; Appendix D.6 and D.8)
+#
+# The confidence level. The Standard states it two ways: "a 90 percent
+# (two-tailed) or 95 percent (one-tailed) confidence level should be used"
+# (Section 11.1.2). Like every confidence_level in this module, the COD
+# tests' is two-tailed (since 0.3.1; in 0.3.0 it was one-sided), and
+# one_sided_level takes the other wording. The two tests need different
+# forms of it: the interval test compares the lower limit of the two-tailed
+# interval with the maximum (COD_Lower), and the tolerance test (D.8) takes a
+# one-sided chi-square. _cod_test_level gives both, from whichever the caller
+# gave.
 # ---------------------------------------------------------------------------
 
 _COD_TEST_METHODS = ("interval", "tolerance")
+_COD_TEST_DEFAULT_LEVEL = 0.90  # two-tailed: the Standard's 90% interval, which is 95% one-sided (Section 11.1.2)
+_COD_LEVEL_NOTICE = "two-tailed since pyRealEstate 0.3.1"  # in the notice for a level given as confidence_level
+
+
+class _CodTestLevel(NamedTuple):
+    """The COD tests' confidence level in both of the Standard's forms (Section 11.1.2)."""
+
+    two_tailed: float  # the interval test: 'FAIL' when this interval lies entirely above the maximum (0.90)
+    one_sided: float  # the tolerance test: D.8's chi-square at this level (0.95, Table D.8.1)
+
+
+def _cod_test_level(
+    confidence_level: Optional[float], one_sided_level: Optional[float], function_name: str
+) -> _CodTestLevel:
+    """
+    The COD tests' level from the caller's arguments, checked:
+    ``confidence_level`` (two-tailed), ``one_sided_level`` (0.3.0's meaning
+    of ``confidence_level``), or neither (the Standard's 90%, which is 95%
+    one-sided). The level the caller gave is used exactly as given and the
+    other form is derived from it, rounded to 15 decimals because in
+    floating point, for example, 2 * 0.95 - 1 is 0.8999999999999999.
+    """
+    if confidence_level is not None and one_sided_level is not None:
+        raise ValueError(
+            f"{function_name} takes confidence_level (two-tailed, for example 0.90) or one_sided_level (for "
+            "example 0.95), not both."
+        )
+    if one_sided_level is not None:
+        _check_one_sided_level(one_sided_level)
+        return _CodTestLevel(two_tailed=round(2 * one_sided_level - 1, 15), one_sided=one_sided_level)
+    if confidence_level is None:
+        confidence_level = _COD_TEST_DEFAULT_LEVEL
+    _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+    return _CodTestLevel(two_tailed=confidence_level, one_sided=round((1 + confidence_level) / 2, 15))
+
+
+def _notice_two_tailed_level(function_name: str, confidence_level: float) -> None:
+    """
+    Tell a caller who gave ``confidence_level`` that its meaning changed in
+    0.3.1, from one-sided to two-tailed, and how to repeat a 0.3.0 result,
+    so a changed result is never silent. A UserWarning, which Python shows
+    by default, pointing at the caller's line. (It can come with every call
+    in a loop: the COD tests collect their data warnings with
+    warnings.catch_warnings, which resets Python's memory of the warnings
+    already shown.) Called only after every option is checked. Remove in
+    0.4.0.
+    """
+    level = float(confidence_level)  # so a numpy number reads as 0.9, not np.float64(0.9)
+    warnings.warn(
+        f"{function_name}'s confidence_level is {_COD_LEVEL_NOTICE}, like every confidence_level in "
+        f"pyRealEstate: {level!r} means the {_percent(level)} two-tailed interval ({_percent((1 + level) / 2)} "
+        f"one-sided). In 0.3.0 it was one-sided; to repeat a 0.3.0 result, pass one_sided_level={level!r} "
+        "instead. This notice goes away in pyRealEstate 0.4.0.",
+        UserWarning,
+        stacklevel=3,  # past this helper and the COD test, to the line that called it
+    )
 
 
 def _required_cod_standard(property_type: Any, function_name: str) -> "_CodStandard":
@@ -1396,13 +1462,13 @@ def _required_cod_standard(property_type: Any, function_name: str) -> "_CodStand
     return standard
 
 
-def _check_one_sided_level(confidence_level: float) -> None:
-    """Raise a ValueError unless ``confidence_level`` is a one-sided level, above 0.5 and below 1."""
-    _check_fraction(confidence_level, "confidence_level", "for example 0.95 for 95%")
-    if confidence_level <= 0.5:
+def _check_one_sided_level(one_sided_level: float) -> None:
+    """Raise a ValueError unless ``one_sided_level`` is above 0.5 and below 1."""
+    _check_fraction(one_sided_level, "one_sided_level", "for example 0.95 for 95%")
+    if one_sided_level <= 0.5:
         raise ValueError(
-            "confidence_level must be above 0.5: it is one-sided (for example 0.95 for 95%), "
-            f"not {confidence_level!r}."
+            "one_sided_level must be above 0.5 (for example 0.95, which is the 90% two-tailed interval), "
+            f"not {one_sided_level!r}."
         )
 
 
@@ -1431,22 +1497,42 @@ def _cod_verdict(compared: float, limit: float) -> Optional[str]:
     return 'PASS'
 
 
-def _cod_tolerance_factor(n: int, confidence_level: float) -> float:
+def _cod_tolerance_factor(n: int, one_sided_level: float) -> float:
     """
     Appendix D.8: TF = sqrt(chi-square / (n - 1)), with chi-square the value a
     chi-square distribution with n - 1 degrees of freedom exceeds with
-    probability 1 - confidence_level (Excel: CHISQ.INV.RT(0.05, n - 1) for 95%).
+    probability 1 - one_sided_level (Excel: CHISQ.INV.RT(0.05, n - 1) for 95%).
     """
     from scipy import stats  # imported here: slow to import (see top of module)
 
-    return math.sqrt(stats.chi2.ppf(confidence_level, n - 1) / (n - 1))
+    return math.sqrt(stats.chi2.ppf(one_sided_level, n - 1) / (n - 1))
+
+
+def _cod_cutoff(y: Any, x: Any, standard: "_CodStandard", one_sided_level: float) -> float:
+    """
+    D.8's cutoff COD for the usable sales: TF * the standard's maximum. NaN,
+    with a warning, below 2 sales. Shared by ``COD_Cutoff`` and
+    ``COD_Conclusion``'s tolerance test, whose options are already checked.
+    """
+    y, x = _sales_pairs(y, x)
+    n = len(y)
+    if n < 2:
+        _warn_data_quality(
+            "The tolerance test of the COD needs at least 2 sales (Standard on Ratio Studies, Appendix D.8: "
+            "its chi-square value has n - 1 degrees of freedom), but only 1 usable sale was given. The cutoff "
+            "is left empty (NaN)."
+        )
+        return math.nan
+    return _cod_tolerance_factor(n, one_sided_level) * standard.high
 
 
 def COD_Cutoff(
     y: np.ndarray,
     x: np.ndarray,
     property_type: Union[str, Tuple[float, float]],
-    confidence_level: float = 0.95,
+    confidence_level: Optional[float] = None,
+    *,
+    one_sided_level: Optional[float] = None,
 ) -> float:
     """
     The highest COD the sales can have before the Standard's tolerance test
@@ -1462,6 +1548,14 @@ def COD_Cutoff(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       ``confidence_level`` is two-tailed, like every other
+       ``confidence_level`` in pyRealEstate; in 0.3.0 it was one-sided. The
+       default test is the same (90% two-tailed, 95% one-sided). To repeat
+       a 0.3.0 result, pass the same number as ``one_sided_level``: 0.3.0's
+       ``confidence_level=0.95`` is ``one_sided_level=0.95``, or
+       ``confidence_level=0.90``, now.
+
     Parameters
     ----------
     y : array-like
@@ -1473,9 +1567,16 @@ def COD_Cutoff(
         11.1 and 11.2 (for example ``"residential"``; ``Ratio_Study_Summary``
         lists every name with its range), or your own ``(low, high)`` range.
         The high end of the range is the maximum COD.
-    confidence_level : float, default 0.95
-        One-sided confidence level, above 0.5 and below 1. The Standard's
-        Table D.8.1 uses 95%.
+    confidence_level : float, optional
+        Two-tailed, between 0 and 1, like every ``confidence_level`` in
+        pyRealEstate. Not given, 0.90: the Standard's "90 percent
+        (two-tailed) or 95 percent (one-tailed)" level (Section 11.1.2),
+        which is Table D.8.1's 95% one-sided. The tolerance factor uses the
+        one-sided level, (1 + confidence_level) / 2.
+    one_sided_level : float, optional
+        Keyword only. The level stated one-sided instead, above 0.5 and below
+        1, as Table D.8.1 states it (0.95), and as ``confidence_level`` meant
+        in pyRealEstate 0.3.0. Give this or ``confidence_level``, not both.
 
     Returns
     -------
@@ -1487,13 +1588,19 @@ def COD_Cutoff(
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is "none", None, an unknown name, or not a valid
-        range; or if ``confidence_level`` is not above 0.5 and below 1.
+        range; if ``confidence_level`` is not between 0 and 1, or
+        ``one_sided_level`` not above 0.5 and below 1; or if both are given.
+        The options are checked first.
 
     Warns
     -----
     DataQualityWarning
         If sales are left out or appraised values look unusual (see "Data
         checks" in the module documentation), or with fewer than 2 sales.
+    UserWarning
+        When ``confidence_level`` is given, until pyRealEstate 0.4.0: a
+        notice that its meaning changed in 0.3.1, and how to repeat a 0.3.0
+        result. No notice without a level or with ``one_sided_level``.
 
     See Also
     --------
@@ -1509,11 +1616,12 @@ def COD_Cutoff(
 
     where n is the number of sales and chi-square is the value a chi-square
     distribution with n - 1 degrees of freedom exceeds with probability
-    1 - confidence_level (in Excel, ``CHISQ.INV.RT(0.05, n - 1)`` for 95%).
-    For example, a maximum COD of 20 and 30 sales give TF = 1.2114 and a
-    cutoff of 24.23, as in Table D.8.1 (the text's worked example multiplies
-    the rounded 1.21 and prints 24.20). For the Standard's 54 example sales
-    as residential property (maximum 15), the cutoff is 17.36.
+    1 - the one-sided level (in Excel, ``CHISQ.INV.RT(0.05, n - 1)`` for 95%
+    one-sided, the default). For example, a maximum COD of 20 and 30 sales
+    give TF = 1.2114 and a cutoff of 24.23, as in Table D.8.1 (the text's
+    worked example multiplies the rounded 1.21 and prints 24.20). For the
+    Standard's 54 example sales as residential property (maximum 15), the
+    cutoff is 17.36.
 
     The test assumes approximately normally distributed ratios (D.8). In
     simulations of samples whose true COD was exactly the maximum, it
@@ -1527,27 +1635,25 @@ def COD_Cutoff(
     >>> from pyRealEstate import RealEstateMetrics as rem
     >>> rem.COD_Cutoff(sales["Sale_Price"], sales["Appraised_Value"], "residential")
     >>> rem.COD_Cutoff(sales["Sale_Price"], sales["Appraised_Value"], (5.0, 12.0))
+    >>> rem.COD_Cutoff(sales["Sale_Price"], sales["Appraised_Value"], "residential",
+    ...                one_sided_level=0.99)   # 99% one-sided, stated as Table D.8.1 states its 95%
     """
-    _check_one_sided_level(confidence_level)
+    # The options first: nothing is calculated (or noticed) if one is wrong
+    level = _cod_test_level(confidence_level, one_sided_level, "COD_Cutoff")
     standard = _required_cod_standard(property_type, "COD_Cutoff")
-    y, x = _sales_pairs(y, x)
-    n = len(y)
-    if n < 2:
-        _warn_data_quality(
-            "The tolerance test of the COD needs at least 2 sales (Standard on Ratio Studies, Appendix D.8: "
-            "its chi-square value has n - 1 degrees of freedom), but only 1 usable sale was given. The cutoff "
-            "is left empty (NaN)."
-        )
-        return math.nan
-    return _cod_tolerance_factor(n, confidence_level) * standard.high
+    if confidence_level is not None:
+        _notice_two_tailed_level("COD_Cutoff", confidence_level)
+    return _cod_cutoff(y, x, standard, level.one_sided)
 
 
 def COD_Conclusion(
     y: np.ndarray,
     x: np.ndarray,
     property_type: Union[str, Tuple[float, float]],
-    confidence_level: float = 0.95,
+    confidence_level: Optional[float] = None,
     method: str = "interval",
+    *,
+    one_sided_level: Optional[float] = None,
 ) -> Optional[str]:
     """
     Does the COD meet the Standard for a property type? ``'PASS'`` or ``'FAIL'``.
@@ -1561,6 +1667,15 @@ def COD_Conclusion(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       ``confidence_level`` is two-tailed, like every other
+       ``confidence_level`` in pyRealEstate; in 0.3.0 it was one-sided, so
+       ``confidence_level=0.90`` ran an 80% test. The default test is the
+       same (90% two-tailed, 95% one-sided), and the verdict now always
+       matches the interval ``COD_Lower`` / ``COD_Upper`` and
+       ``Ratio_Study_Summary`` give at the same ``confidence_level``. To
+       repeat a 0.3.0 result, pass the same number as ``one_sided_level``.
+
     Parameters
     ----------
     y : array-like
@@ -1572,14 +1687,23 @@ def COD_Conclusion(
         11.1 and 11.2 (for example ``"residential"``; ``Ratio_Study_Summary``
         lists every name with its range), or your own ``(low, high)`` range.
         The high end of the range is the maximum COD.
-    confidence_level : float, default 0.95
-        One-sided confidence level, above 0.5 and below 1. 95% one-sided is
-        the same test as 90% two-tailed (Section 11.1.2).
+    confidence_level : float, optional
+        Two-tailed, between 0 and 1, like every ``confidence_level`` in
+        pyRealEstate. Not given, 0.90, the Standard's level: "a 90 percent
+        (two-tailed) or 95 percent (one-tailed) confidence level should be
+        used" (Section 11.1.2). The interval test fails when this interval
+        lies entirely above the maximum; the tolerance test uses the
+        one-sided level, (1 + confidence_level) / 2.
     method : {"interval", "tolerance"}, default "interval"
         ``"interval"``: 'FAIL' when the COD's confidence interval lies
         entirely above the maximum (Section 11.2, Appendix D.6).
         ``"tolerance"``: 'FAIL' when the COD is above ``COD_Cutoff``
         (Appendix D.8). Any capitalization.
+    one_sided_level : float, optional
+        Keyword only. The level stated one-sided instead, above 0.5 and below
+        1 (0.95 is the default test), as Table D.8.1 states it and as
+        ``confidence_level`` meant in pyRealEstate 0.3.0. Give this or
+        ``confidence_level``, not both.
 
     Returns
     -------
@@ -1593,8 +1717,10 @@ def COD_Conclusion(
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is "none", None, an unknown name, or not a valid
-        range; if ``confidence_level`` is not above 0.5 and below 1; or if
-        ``method`` is not "interval" or "tolerance".
+        range; if ``confidence_level`` is not between 0 and 1, or
+        ``one_sided_level`` not above 0.5 and below 1, or both are given; or
+        if ``method`` is not "interval" or "tolerance". The options are
+        checked first.
 
     Warns
     -----
@@ -1603,6 +1729,10 @@ def COD_Conclusion(
         checks" in the module documentation; each problem is reported once),
         if the test can't be done, or if the COD is below the range for the
         property type (see Notes).
+    UserWarning
+        When ``confidence_level`` is given, until pyRealEstate 0.4.0: a
+        notice that its meaning changed in 0.3.1, and how to repeat a 0.3.0
+        result. No notice without a level or with ``one_sided_level``.
 
     See Also
     --------
@@ -1614,11 +1744,13 @@ def COD_Conclusion(
     The decision rule, with the maximum COD the high end of the property
     type's range::
 
-        method="interval":   'FAIL' if the lower limit of the COD's two-tailed
-                             interval at 2 * confidence_level - 1 is above the
-                             maximum (for 95%: COD_Lower(..., 0.90))
+        method="interval":   'FAIL' if COD_Lower(..., confidence_level), the
+                             lower limit of the COD's two-tailed interval, is
+                             above the maximum: the whole interval lies above
+                             it (by default the 90% interval)
         method="tolerance":  'FAIL' if the COD is above COD_Cutoff(...)
-                             (TF * maximum COD)
+                             (TF * maximum COD, TF at the one-sided level
+                             (1 + confidence_level) / 2: 95% by default)
         otherwise            'PASS'
 
     A COD or limit exactly at the maximum or cutoff passes ("If Study COD <=
@@ -1630,8 +1762,9 @@ def COD_Conclusion(
     true COD was exactly the maximum, it rejected about 5% of them, as
     intended, whatever the shape of the ratios; the tolerance test rejected
     4-8%, and 12-15% when 5% of the ratios were untrimmed outliers. The
-    interval test also matches the 90% interval ``Ratio_Study_Summary``
-    shows, and it is the rule of ``PRB_Conclusion`` and ``VEI_Conclusion``.
+    interval test also matches the interval ``Ratio_Study_Summary`` shows
+    at the same ``confidence_level`` (its COD verdict is this test), and it
+    is the rule of ``PRB_Conclusion`` and ``VEI_Conclusion``.
     The tolerance test is the Standard's simple spreadsheet method: choose it
     to match a calculation done that way.
 
@@ -1652,10 +1785,15 @@ def COD_Conclusion(
     >>> rem.COD_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "residential")
     >>> rem.COD_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "vacant land",
     ...                    method="tolerance")
+    >>> rem.COD_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "residential",
+    ...                    confidence_level=0.95)   # the 95% interval
     """
-    _check_one_sided_level(confidence_level)
+    # The options first: nothing is calculated (or noticed) if one is wrong
+    level = _cod_test_level(confidence_level, one_sided_level, "COD_Conclusion")
     standard = _required_cod_standard(property_type, "COD_Conclusion")
     method = _check_cod_test_method(method)
+    if confidence_level is not None:
+        _notice_two_tailed_level("COD_Conclusion", confidence_level)
 
     # The COD and its interval (or cutoff) each check the data: collect their
     # data-quality warnings and report each problem once.
@@ -1663,13 +1801,12 @@ def COD_Conclusion(
         warnings.simplefilter("always", DataQualityWarning)
         cod = COD(y, x)
         if method == "interval":
-            # The one-sided lower limit is the lower limit of the two-tailed interval at 2 * level - 1
-            # (95% -> 90%). Rounded, because in floating point 2 * 0.95 - 1 is 0.8999999999999999.
-            compared = COD_Lower(y, x, confidence_level=round(2 * confidence_level - 1, 15))
+            # 'FAIL' when the whole two-tailed interval lies above the maximum, that is, its lower limit does
+            compared = COD_Lower(y, x, confidence_level=level.two_tailed)
             limit = standard.high
         else:
             compared = cod
-            limit = COD_Cutoff(y, x, property_type, confidence_level)
+            limit = _cod_cutoff(y, x, standard, level.one_sided)
     _reissue_once(caught)
 
     if round(cod, 10) < standard.low:
@@ -3952,10 +4089,10 @@ def Ratio_Study_Summary(
     **The results:**
 
     * **COD**, with a ``property_type``: 'FAIL' when its confidence interval
-      lies entirely above the range's maximum (``COD_Conclusion``'s default
-      test, one-sided at (1 + ``confidence_level``) / 2, which is the
-      interval shown), otherwise 'PASS', with where the COD lies: within the
-      range, above it (but not significantly), or below it, which the
+      lies entirely above the range's maximum (``COD_Conclusion``'s interval
+      test at the same ``confidence_level``, on the interval shown),
+      otherwise 'PASS', with where the COD lies: within the range, above it
+      (but not significantly), or below it, which the
       Standard says "should be treated as a diagnostic warning", for example
       of sales chasing (Section 11.2.5). The Standard's ranges "are provided
       for guidance only and may not represent jurisdictional requirements"
@@ -4060,7 +4197,7 @@ def _ratio_study_summary(
         cod=float(cod),
         cod_lower=float(cod_lower),
         cod_upper=float(cod_upper),
-        # The interval test at (1 + level) / 2 one-sided, whose lower limit is the interval's (as COD_Conclusion)
+        # COD_Conclusion's interval test at the summary's level, on the interval calculated above
         cod_conclusion=None if cod_standard is None else _cod_verdict(cod_lower, cod_standard.high),
         cod_standard=cod_standard,
         coefficient_of_concentration=concentration,
