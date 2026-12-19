@@ -3402,8 +3402,8 @@ class RatioStudySummary:
         The percentages of sales appraised within +-10% and +-20% of their
         sale prices (AVM practice).
     vei, vei_lower, vei_upper : float
-        The VEI and its confidence interval, in percent (Appendix E); NaN
-        with fewer than 20 sales.
+        The VEI and its confidence interval, in percent (Appendix E), by
+        ``ranking_method``; NaN with fewer than 20 sales.
     vei_conclusion : str
         ``VEI_Conclusion``'s verdict.
     prb, prb_t_value, prb_lower, prb_upper : float or None
@@ -3419,6 +3419,10 @@ class RatioStudySummary:
         (0.05), p-value and conclusion.
     confidence_level : float
         The two-tailed confidence level of the intervals.
+    ranking_method : str
+        How the VEI's value groups were formed, 'R7' or 'R6' (Appendix E.5);
+        the table names it on the VEI's row, "VEI (R7 ranking)" (added in
+        0.3.1).
     trim_method, trim_lower, trim_upper : str, float, float
         Only in a trimmed summary (``Ratio_Study_Summary_Trimmed`` and
         ``Ratio_Study_Summary_Trimmed_FDOR``; None otherwise): how the
@@ -3482,6 +3486,7 @@ class RatioStudySummary:
     normality_p_value: float
     normality_conclusion: str
     confidence_level: float
+    ranking_method: str
     # Only in the trimmed summaries (Ratio_Study_Summary_Trimmed and _Trimmed_FDOR); None in Ratio_Study_Summary's
     trim_method: Optional[str] = None
     trim_lower: Optional[float] = None
@@ -3764,8 +3769,10 @@ def _summary_rows(summary: RatioStudySummary) -> List[_SummaryRow]:
     add("Accuracy", "PE10 (within ±10% of the sale price)", r.pe10, _number_text(r.pe10, 1, "%"))
     add("Accuracy", "PE20 (within ±20% of the sale price)", r.pe20, _number_text(r.pe20, 1, "%"))
 
-    add("Vertical equity", "VEI", r.vei, _number_text(r.vei, 2, "%"), r.vei_lower, r.vei_upper,
-        _range_text(r.vei_lower, r.vei_upper, 2, "%"), r.vei_conclusion)
+    # The VEI's row names its ranking method: R6 and R7 give different VEIs (Appendix E.5). Only the label: code
+    # reads the value as summary.vei.
+    add("Vertical equity", f"VEI ({r.ranking_method} ranking)", r.vei, _number_text(r.vei, 2, "%"), r.vei_lower,
+        r.vei_upper, _range_text(r.vei_lower, r.vei_upper, 2, "%"), r.vei_conclusion)
     prb_text = _number_text(r.prb, 4)
     if not _is_missing(r.prb_t_value):
         prb_text += f" ({r.prb_t_value:.3f})"
@@ -3785,6 +3792,8 @@ def Ratio_Study_Summary(
     x: np.ndarray,
     property_type: Union[str, Tuple[float, float], None] = "none",
     confidence_level: float = 0.90,
+    *,
+    ranking_method: str = "R7",
 ) -> RatioStudySummary:
     """
     Ratio study summary: every statistic of a ratio study, in one table.
@@ -3814,7 +3823,10 @@ def Ratio_Study_Summary(
 
     .. versionchanged:: 0.3.1
        The SMAPE (``summary.smape``), after the MdAPE in the table and in
-       ``to_frame()``: the rows after it move down by one.
+       ``to_frame()``: the rows after it move down by one. The
+       ``ranking_method`` option for the VEI; the VEI's row names it in the
+       table, ``print()`` and ``to_frame()`` ("VEI (R7 ranking)", which was
+       "VEI").
 
     Parameters
     ----------
@@ -3876,6 +3888,12 @@ def Ratio_Study_Summary(
     confidence_level : float, default 0.90
         The two-tailed confidence level of every interval, between 0 and 1.
         The Standard uses 90% (Section 11.1.2, Table 10.2).
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales when they don't divide
+        evenly (Appendix E.5), as in ``VEI``. R7 is used in the Standard's
+        worked example and is the default in Python (numpy), R and Excel; R6
+        is the default in SPSS and NCSS. Upper or lower case is fine. It
+        changes only the VEI, whose row names it ("VEI (R6 ranking)").
 
     Returns
     -------
@@ -3891,9 +3909,9 @@ def Ratio_Study_Summary(
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is not an accepted name or a range of two numbers
-        with 0 <= low < high; or if ``confidence_level`` is not between 0 and
-        1. The options are checked first, so nothing is calculated when one
-        is wrong.
+        with 0 <= low < high; if ``confidence_level`` is not between 0 and 1;
+        or if ``ranking_method`` is not "R6" or "R7". The options are checked
+        first, so nothing is calculated when one is wrong.
 
     Warns
     -----
@@ -3942,7 +3960,11 @@ def Ratio_Study_Summary(
       of sales chasing (Section 11.2.5). The Standard's ranges "are provided
       for guidance only and may not represent jurisdictional requirements"
       (Section 11.2).
-    * **VEI**: ``VEI_Conclusion``'s verdict (Appendix E.7).
+    * **VEI**: ``VEI_Conclusion``'s verdict (Appendix E.7), with the
+      ``ranking_method`` chosen. For the Standard's 54 example sales, R7
+      gives 48.53% (Table 10.2) and R6 51.43% (Appendix E.6); with 50 sales
+      or fewer, or a number of sales that divides evenly into the groups,
+      the two give the same VEI.
     * **PRB**: 'FAIL' when its whole confidence interval lies outside
       +-0.05 (``PRB_Conclusion``), otherwise 'PASS'.
     * **PRD**: outside 0.98 to 1.03 is noted as abnormally low or high
@@ -3975,14 +3997,17 @@ def Ratio_Study_Summary(
     >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
     >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
     ...                        property_type=(5.0, 12.0))   # a local COD standard
+    >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
+    ...                        ranking_method="R6")         # the VEI as SPSS groups the sales
     """
     cod_standard = _cod_standard(property_type)  # the options are checked first: nothing is calculated if one is wrong
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
-    return _ratio_study_summary(y, x, cod_standard, confidence_level)
+    ranking_method = _check_ranking_method(ranking_method)
+    return _ratio_study_summary(y, x, cod_standard, confidence_level, ranking_method)
 
 
 def _ratio_study_summary(
-    y: Any, x: Any, cod_standard: Optional[_CodStandard], confidence_level: float
+    y: Any, x: Any, cod_standard: Optional[_CodStandard], confidence_level: float, ranking_method: str
 ) -> RatioStudySummary:
     """``Ratio_Study_Summary``'s calculation, once its options are checked (the trimmed summaries use it too)."""
     # Calculate each statistic once. Each checks the data itself, so collect their data-quality
@@ -4005,7 +4030,7 @@ def _ratio_study_summary(
         pe10, pe20 = PE(y, x), PE(y, x, within=20)
         prd = PRD(y, x)
         regression = _prb_regression(sale_price, appraised_value)  # as PRB fits it, once for all its values
-        vei = VEI(y, x, confidence_level=confidence_level)
+        vei = VEI(y, x, confidence_level=confidence_level, ranking_method=ranking_method)
         normality = Normality_Test(y, x)  # its defaults: Shapiro-Wilk at 0.05
     _reissue_once(caught)
 
@@ -4059,6 +4084,7 @@ def _ratio_study_summary(
         normality_p_value=float(normality.p_value),
         normality_conclusion=normality.conclusion,
         confidence_level=confidence_level,
+        ranking_method=ranking_method,
     )
 
 
@@ -4499,10 +4525,12 @@ def _trimmed_summary(
     property_type: Union[str, Tuple[float, float], None],
     confidence_level: float,
     trim: Callable[[Any, Any], OutlierTrimResult],
+    ranking_method: str,
 ) -> RatioStudySummary:
     """The ratio study summary of the sales ``trim`` keeps, with the trimming stated (Appendix C.4, C.6)."""
     cod_standard = _cod_standard(property_type)  # the options are checked first: nothing is calculated if one is wrong
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+    ranking_method = _check_ranking_method(ranking_method)
 
     # Trim, then summarize the kept sales; collect every data-quality warning of both and report each problem once.
     with warnings.catch_warnings(record=True) as caught:
@@ -4511,7 +4539,7 @@ def _trimmed_summary(
         summary = None
         if trimming.n_kept:
             summary = _ratio_study_summary(trimming.sale_price, trimming.appraised_value, cod_standard,
-                                           confidence_level)
+                                           confidence_level, ranking_method)
     _reissue_once(caught)
     if summary is None:
         raise ValueError(
@@ -4538,6 +4566,8 @@ def Ratio_Study_Summary_Trimmed(
     confidence_level: float = 0.90,
     iqr_multiplier: float = 1.5,
     log_ratios: bool = False,
+    *,
+    ranking_method: str = "R7",
 ) -> RatioStudySummary:
     """
     Ratio study summary after trimming outliers with the Standard's IQR method.
@@ -4553,7 +4583,8 @@ def Ratio_Study_Summary_Trimmed(
     .. versionadded:: 0.3.0
 
     .. versionchanged:: 0.3.1
-       The SMAPE row, as in ``Ratio_Study_Summary``.
+       The SMAPE row and the ``ranking_method`` option, as in
+       ``Ratio_Study_Summary``.
 
     Parameters
     ----------
@@ -4574,6 +4605,9 @@ def Ratio_Study_Summary_Trimmed(
     log_ratios : bool, default False
         Find the outliers among the logarithms of the ratios (Appendix C.1).
         See ``Trim_Outliers``.
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales (Appendix E.5), as in
+        ``Ratio_Study_Summary``.
 
     Returns
     -------
@@ -4610,7 +4644,8 @@ def Ratio_Study_Summary_Trimmed(
     (``Trim_Outliers(y, x).sale_price`` and ``.appraised_value``), the VEI
     included: the Standard says to "remove any valid outliers" before a
     vertical equity analysis (Appendix E.8). Its arguments come in
-    ``Ratio_Study_Summary``'s order, then the trimming options.
+    ``Ratio_Study_Summary``'s order, then the trimming options;
+    ``ranking_method`` is keyword-only in all three summaries.
 
     Statistics of trimmed sales "are not directly comparable to statistics
     from untrimmed distributions without considering the effects of
@@ -4633,6 +4668,7 @@ def Ratio_Study_Summary_Trimmed(
     return _trimmed_summary(
         y, x, property_type, confidence_level,
         lambda y, x: Trim_Outliers(y, x, iqr_multiplier=iqr_multiplier, log_ratios=log_ratios),
+        ranking_method=ranking_method,
     )
 
 
@@ -4642,6 +4678,8 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     property_type: Union[str, Tuple[float, float], None] = "none",
     confidence_level: float = 0.90,
     ratio_limits: Tuple[float, float] = _FDOR_RATIO_LIMITS,
+    *,
+    ranking_method: str = "R7",
 ) -> RatioStudySummary:
     """
     Ratio study summary after trimming with the Florida DOR's ratio limits.
@@ -4656,7 +4694,8 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     .. versionadded:: 0.3.0
 
     .. versionchanged:: 0.3.1
-       The SMAPE row, as in ``Ratio_Study_Summary``.
+       The SMAPE row and the ``ranking_method`` option, as in
+       ``Ratio_Study_Summary``.
 
     Parameters
     ----------
@@ -4672,6 +4711,9 @@ def Ratio_Study_Summary_Trimmed_FDOR(
         ``Ratio_Study_Summary``.
     ratio_limits : (float, float), default (0.30, 1.70)
         The lowest and highest sale ratio kept, as a tuple or list.
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales (Appendix E.5), as in
+        ``Ratio_Study_Summary``.
 
     Returns
     -------
@@ -4717,6 +4759,7 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     return _trimmed_summary(
         y, x, property_type, confidence_level,
         lambda y, x: Trim_Outliers_FDOR(y, x, ratio_limits=ratio_limits),
+        ranking_method=ranking_method,
     )
 
 
@@ -7047,6 +7090,16 @@ def _vei_scenario_text(scenario: int, vei: float) -> str:
 def _check_vei_options(confidence_level: float, ranking_method: str) -> str:
     """Check the VEI's options and return the ranking method as 'R6' or 'R7'."""
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+    return _check_ranking_method(ranking_method)
+
+
+def _check_ranking_method(ranking_method: Any) -> str:
+    """
+    The VEI's ranking method as 'R6' or 'R7' (any capitalization); anything
+    else raises a ValueError. Shared by ``VEI`` and every function that
+    calculates a VEI, so they accept and refuse the same values, with the
+    same message.
+    """
     method = ranking_method.strip().upper() if isinstance(ranking_method, str) else None
     if method not in ("R6", "R7"):
         raise ValueError(
