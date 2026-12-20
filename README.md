@@ -90,7 +90,7 @@ Here is the summary of the Standard's own 54 example sales (its Table 10.1), as 
 | PE10 (within ±10% of the sale price) | 18.5% | | |
 | PE20 (within ±20% of the sale price) | 44.4% | | |
 | **Vertical equity** | | | |
-| VEI | 48.53% | 29.52% to 67.54% | Progressive |
+| VEI (R7 ranking) | 48.53% | 29.52% to 67.54% | Progressive |
 | PRB (t-value) | 0.1871 (3.113) | 0.0865 to 0.2878 | FAIL: CI entirely above 0.05 |
 | PRD | 0.993 | | Within 0.98 to 1.03 |
 | **Distribution** | | | |
@@ -126,7 +126,9 @@ rem.Coefficient_of_Concentration(y, x)                 # share of ratios within 
 ```
 
 The Standard asks for confidence intervals before concluding that a statistic is out of compliance, so the verdicts
-here are built on them, not on the point estimates alone.
+here are built on them, not on the point estimates alone. Every `confidence_level` in pyRealEstate is two-tailed:
+0.90, the default, is the Standard's 90% interval ("90 percent (two-tailed) or 95 percent (one-tailed)", Section
+11.1.2), in the COD test too.
 
 ### Vertical equity: are low- and high-value properties treated alike?
 
@@ -134,9 +136,13 @@ here are built on them, not on the point estimates alone.
 vei = rem.VEI(y, x)                     # the 2026 Vertical Equity Indicator (Appendix E)
 print(vei)                              # the VEI, its confidence interval, the verdict and the value groups
 vei.plot()                              # the chart below
+rem.VEI(y, x, ranking_method="R6")      # the value groups as SPSS forms them (R7, the default: numpy, R, Excel)
 rem.PRB(y, x), rem.PRB_Conclusion(y, x) # price-related bias and its PASS / FAIL (Section 11.2.6)
 rem.PRD(y, x)                           # price-related differential
 ```
+
+Every function that calculates a VEI takes `ranking_method`, the summaries and the stability check included, and
+their tables name it: "VEI (R6 ranking)".
 
 ![The VEI chart: the VEI and its confidence interval against the acceptable range, and the sale ratios by value group](https://raw.githubusercontent.com/Joshua-Data-Wizard/PyRealEstate/main/docs/images/vei_summary.png)
 
