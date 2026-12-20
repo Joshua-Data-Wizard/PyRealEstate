@@ -404,7 +404,7 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
 
 _B1_TOLERANCE = 5.0  # B.1: a difference in value changes "greater than 5%" (percentage points) ...
 _B1_SMALL_CHANGE = 5.0  # ... "if value changes for sold properties are less than 5%" ...
-_B1_SMALL_CHANGE_TOLERANCE = 3.0  # ... "reduced to 3%"; at exactly 5% too, as B.1's own example (user decision)
+_B1_SMALL_CHANGE_TOLERANCE = 3.0  # ... "reduced to 3%"; at exactly 5% too, as B.1's own example (our reading)
 _B2_TOLERANCE = 5.0  # B.1's tolerance "applies to other detection techniques": 5% of the unsold value per unit
 _UNCHANGED_NOTE = 0.5  # the report notes a group of which half or more did not change in value
 
@@ -1421,8 +1421,8 @@ def Unit_Value_Comparison(
 # B.3: the split-sample technique
 # ---------------------------------------------------------------------------
 
-_B3_LEVEL_TOLERANCE = 5.0  # points: B.1's 5% tolerance "applies to other detection techniques" (user decision)
-_B3_COD_TOLERANCE = 20.0  # percent lower: our judgment; the Standard gives no number (user decision, F-159)
+_B3_LEVEL_TOLERANCE = 5.0  # points: B.1's 5% tolerance "applies to other detection techniques" (our reading)
+_B3_COD_TOLERANCE = 20.0  # percent lower: our judgment; the Standard gives no number (Split_Sample_Comparison's Notes)
 
 # The conclusions returned by Split_Sample_Comparison
 _B3_INDICATED = "Sales chasing indicated: use the after-cutoff study's {statistic}"

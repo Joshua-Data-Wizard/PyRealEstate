@@ -1,9 +1,10 @@
 """
 Shared data-quality warning and message helpers.
 
-Used by ``RealEstateMetrics`` (ratio-study statistics) and ``Time_Trending`` (time models) so
-that both report data problems the same way: one warning category, ``DataQualityWarning``, and
-plain-English messages that name the affected rows.
+Used by ``RealEstateMetrics`` (ratio-study statistics), ``Sales_Chasing`` (sales chasing,
+Appendix B) and ``Time_Trending`` (time models) so that all three report data problems the
+same way: one warning category, ``DataQualityWarning``, and plain-English messages that name
+the affected rows.
 """
 
 import warnings
@@ -24,7 +25,8 @@ class DataQualityWarning(UserWarning):
 
         warnings.simplefilter("ignore", DataQualityWarning)
 
-    (``pyRealEstate.Time_Trending.DataQualityWarning`` is the same class.)
+    (``pyRealEstate.Sales_Chasing.DataQualityWarning`` and
+    ``pyRealEstate.Time_Trending.DataQualityWarning`` are the same class.)
     """
 
 
@@ -41,10 +43,10 @@ def _reissue_once(caught: List[warnings.WarningMessage]) -> None:
     """
     Re-issue collected warnings, reporting each distinct data-quality problem once.
 
-    Used by ``Ratio_Study_Summary`` and ``DOR_SUMMARY_Statistics``: every
-    statistic they calculate checks the same data, so each problem would
-    otherwise be reported once per statistic.
-    Any other warnings are passed on unchanged.
+    Used by the functions that calculate several statistics from the same
+    sales (the ratio study summaries and ``COD_Conclusion``): each statistic
+    checks the data itself, so each problem would otherwise be reported once
+    per statistic. Any other warnings are passed on unchanged.
     """
     reported = set()
     for caught_warning in caught:

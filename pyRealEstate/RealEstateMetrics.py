@@ -5450,7 +5450,7 @@ def Metric_Stability_Check(
 # value"), Appendix E.4 (the VEI's value groups) and Appendix F (Table F.1.1).
 # ---------------------------------------------------------------------------
 
-_KW_SMALL_GROUP = 5  # groups with fewer sales get a warning (user decision, 2026-10-26)
+_KW_SMALL_GROUP = 5  # groups with fewer sales get a warning (our choice)
 
 # The conclusions returned by Kruskal_Wallis
 _KW_SIGNIFICANT = "Significant difference between groups"
@@ -5841,8 +5841,8 @@ def Kruskal_Wallis(
 # Whitney 1947), with the exact p-value for small samples.
 # ---------------------------------------------------------------------------
 
-_MW_EXACT_MAXIMUM_SALES = 50  # exact p-value up to 50 sales (user decision, 2026-11-01); see _mann_whitney_exact_p_value
-_MW_SMALL_GROUP = 5  # groups with fewer sales get a warning, as in Kruskal_Wallis (user decision, 2026-11-01)
+_MW_EXACT_MAXIMUM_SALES = 50  # exact p-value up to 50 sales (our choice); see _mann_whitney_exact_p_value
+_MW_SMALL_GROUP = 5  # groups with fewer sales get a warning, as in Kruskal_Wallis (our choice)
 
 # How the p-value was calculated (MannWhitneyResult.p_value_method)
 _MW_EXACT = "exact"
@@ -7334,7 +7334,7 @@ def _vei_group_numbers(n_sales: int, ranking_method: str) -> np.ndarray:
         R6:  (i * (n + 1)) // k
     """
     n_groups = _vei_number_of_groups(n_sales)
-    group = np.arange(1, n_groups + 1, dtype=np.int64)  # int64 on every platform (F-122)
+    group = np.arange(1, n_groups + 1, dtype=np.int64)  # int64, not numpy's default (int32 on Windows with numpy < 2)
     if ranking_method == "R7":
         group_ends = group * (n_sales - 1) // n_groups + 1
     else:
