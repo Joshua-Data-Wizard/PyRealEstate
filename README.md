@@ -50,6 +50,13 @@ pip install pyRealEstate
 pyRealEstate needs Python 3.10 or newer. It installs numpy, pandas, scipy, statsmodels, scikit-learn, LightGBM and
 matplotlib.
 
+**On Windows,** keep your Python environment in a short folder. Windows limits a file's full path to 260 characters
+unless long paths are turned on, and some of statsmodels' files sit deep inside the environment. So in a very deep
+folder, `PRB`, the ratio study summaries and the polynomial time model fail with a `ModuleNotFoundError` naming a
+statsmodels module. Move the project to a shorter folder (for example `C:\Projects\Appraisal`), or turn on long paths:
+see [Removing the MAX_PATH limitation](https://docs.python.org/3/using/windows.html#removing-the-max-path-limitation)
+in Python's documentation.
+
 ## 🚀 Quick start
 
 ```python

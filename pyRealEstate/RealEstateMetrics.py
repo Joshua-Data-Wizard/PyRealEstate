@@ -3579,7 +3579,7 @@ class RatioStudySummary:
     >>> summary                    # in a notebook: the table
     >>> print(summary)             # anywhere: the table as text
     >>> summary.cod, summary.cod_lower, summary.pe10
-    >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
+    >>> summary.to_frame().to_csv("ratio_study.csv", index=False)  # for Excel, install openpyxl and use to_excel
     """
 
     n_sales: int
@@ -3758,7 +3758,7 @@ class RatioStudySummary:
         Examples
         --------
         >>> summary = rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"])
-        >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
+        >>> summary.to_frame().to_csv("ratio_study.csv", index=False)  # for Excel, install openpyxl and use to_excel
         """
         records = []
         for row in _summary_rows(self):
@@ -4131,7 +4131,7 @@ def Ratio_Study_Summary(
     >>> summary                   # in a notebook: the table
     >>> print(summary)            # anywhere: the table as text
     >>> summary.cod, summary.cod_conclusion, summary.mape, summary.pe10
-    >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
+    >>> summary.to_frame().to_csv("ratio_study.csv", index=False)  # for Excel, install openpyxl and use to_excel
     >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
     ...                        property_type=(5.0, 12.0))   # a local COD standard
     >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
@@ -5155,7 +5155,7 @@ class MetricStabilityResult:
         Examples
         --------
         >>> result = rem.Metric_Stability_Check(sales["Sale_Price"], sales["Model_Value"])
-        >>> result.to_frame().to_excel("stability.xlsx")
+        >>> result.to_frame().to_csv("stability.csv")  # for Excel, install openpyxl and use to_excel
         """
         frame = self.values.copy()
         frame["Range_Percent"] = self.range_percent
