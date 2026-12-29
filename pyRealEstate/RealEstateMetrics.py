@@ -1,7 +1,8 @@
 """
 Ratio-study statistics for mass appraisal: the median, mean and weighted
 mean sale ratios and the COD, each with its confidence interval; whether the
-COD meets the Standard for a property type; the MAPE, MdAPE, SMAPE,
+level of valuation meets its standard, and the COD the Standard's range for
+a property type; the MAPE, MdAPE, SMAPE,
 coefficient of concentration and PE10 / PE20; the RMSE and R-squared; the
 PRD, PRB, VEI; a test of normality; the Kruskal-Wallis and Mann-Whitney
 tests; outlier trimming (Appendix C); the ratio study summary of them all,
@@ -1028,6 +1029,281 @@ def Weighted_Mean_Upper(y: np.ndarray, x: np.ndarray, confidence_level: float = 
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
     _, upper = _weighted_mean_interval(y, x, confidence_level)
     return upper
+
+
+# ---------------------------------------------------------------------------
+# Does the level of valuation meet the standard? (Section 11.1; Section
+# 13.6.1.2 and 13.6.1.4; Table 13.3)
+#
+# The level is judged by its confidence interval, never by the point estimate
+# alone: "If the confidence interval does not overlap any portion of the
+# appropriate range, equalization is performed, or revaluation orders are
+# issued" (Section 13.6.1.4; Table 13.3 is the worked example). The ranges
+# are 90 to 110 percent of the legally required level of valuation (direct
+# equalization, revaluation, or measuring valuation performance) and 95 to
+# 105 percent (indirect equalization), Section 13.6.1.2. Every range is
+# relative to the legal level, "such that the target is always 1.00,
+# regardless of whether the jurisdiction assesses at 100% or a fraction of
+# market value" (Section 11.2.1, footnote 1).
+# ---------------------------------------------------------------------------
+
+class _LevelStandard(NamedTuple):
+    """A level range as ratios (the legal level applied), and what it is."""
+
+    low: float
+    high: float
+    label: str  # what the range is for, or "your local standard"
+    source: Optional[str]  # "Section 13.6.1.2"; None for the user's own range
+
+
+# The Standard's named ranges, as fractions of the legally required level (Section 13.6.1.2)
+_LEVEL_STANDARDS = {
+    "direct": (0.90, 1.10, "direct equalization, revaluation or measuring valuation performance"),
+    "indirect": (0.95, 1.05, "indirect equalization"),
+}
+
+# Each level statistic, with the helper that gives its two-tailed confidence interval (Appendix D): the same
+# helpers its _Lower and _Upper functions use, so the conclusion always matches the interval they give
+_LEVEL_STATISTICS = {
+    "median": _median_ratio_interval,  # D.2, or D.4's binomial method up to 30 sales
+    "mean": _mean_ratio_interval,  # D.1
+    "weighted_mean": _weighted_mean_interval,  # D.3
+}
+
+
+def _check_legal_level(legal_level: Any) -> None:
+    """Raise a ValueError unless ``legal_level`` is a number above 0 and at most 1 (a fraction of market value)."""
+    if (
+        isinstance(legal_level, bool)
+        or not isinstance(legal_level, numbers.Real)
+        or not 0 < legal_level <= 1  # also catches NaN
+    ):
+        raise ValueError(
+            "legal_level must be the legally required level of assessment as a fraction of market value, above 0 "
+            f"and at most 1: 1.0 when assessing at market value, or for example 1/3 for 33 1/3%; not {legal_level!r}."
+        )
+
+
+def _level_standard(standard: Any, legal_level: float) -> _LevelStandard:
+    """
+    The range for ``Level_Conclusion``'s ``standard``, as ratios: a named
+    range of Section 13.6.1.2, or the user's own (low, high), times the legal
+    level. Anything else raises a ValueError.
+    """
+    if isinstance(standard, str):
+        name = _simplified_name(standard)
+        if name in _LEVEL_STANDARDS:
+            low, high, label = _LEVEL_STANDARDS[name]
+            return _LevelStandard(low * legal_level, high * legal_level, label, "Section 13.6.1.2")
+    elif isinstance(standard, (tuple, list)) and len(standard) == 2:
+        low, high = standard
+        if (
+            all(isinstance(limit, numbers.Real) and not isinstance(limit, bool) for limit in (low, high))
+            and math.isfinite(low) and math.isfinite(high)
+            and 0 < low < high
+        ):
+            return _LevelStandard(float(low) * legal_level, float(high) * legal_level, "your local standard", None)
+        raise ValueError(
+            "standard: a local level range must be two numbers (low, high) with 0 < low < high, as ratios to the "
+            f"legal level, for example (0.95, 1.05); not {standard!r}."
+        )
+    raise ValueError(
+        "standard must be 'direct' (90% to 110% of the legal level: direct equalization, revaluation or measuring "
+        "valuation performance), 'indirect' (95% to 105%: indirect equalization), or your own (low, high) range, "
+        f"for example (0.95, 1.05); not {standard!r}."
+    )
+
+
+def _check_level_statistic(statistic: Any) -> str:
+    """'median', 'mean' or 'weighted_mean', in any capitalization ('Weighted Mean' too); else a ValueError."""
+    if isinstance(statistic, str):
+        names = {_simplified_name(name): name for name in _LEVEL_STATISTICS}
+        if _simplified_name(statistic) in names:
+            return names[_simplified_name(statistic)]
+    raise ValueError(
+        "statistic must be 'median' (the Standard's preferred measure, Section 7.4), 'mean', or 'weighted_mean' "
+        f"(the measure recommended for indirect equalization); not {statistic!r}."
+    )
+
+
+def _level_verdict(lower: float, upper: float, standard: _LevelStandard) -> Optional[str]:
+    """
+    The level test's decision rule (Section 13.6.1.4): 'FAIL' when the
+    confidence interval (lower, upper) lies entirely outside the standard's
+    range, below it or above it; otherwise 'PASS'. None when there is no
+    interval (NaN: too few sales).
+    """
+    if math.isnan(lower) or math.isnan(upper):
+        return None
+    # Rounded, so floating-point noise can't push an interval exactly at an edge of the range past it
+    lower, upper = round(lower, 10), round(upper, 10)
+    if upper < round(standard.low, 10) or lower > round(standard.high, 10):
+        return 'FAIL'
+    return 'PASS'
+
+
+def Level_Conclusion(
+    y: np.ndarray,
+    x: np.ndarray,
+    standard: Union[str, Tuple[float, float]] = "direct",
+    *,
+    statistic: str = "median",
+    confidence_level: float = 0.90,
+    legal_level: float = 1.0,
+) -> Optional[str]:
+    """
+    Does the level of valuation meet the standard? ``'PASS'`` or ``'FAIL'``.
+
+    ``'FAIL'`` only when the sales show, with the confidence you choose, that
+    the level of all the properties they represent is outside the standard's
+    range: when the statistic's whole confidence interval lies below the
+    range, or above it. A point estimate outside the range is not enough:
+    "If the point estimate is out of compliance, but either the upper or
+    lower limit overlaps the expected parameters, then the analyst cannot
+    reliably say the test has failed" (IAAO Standard on Ratio Studies 2026,
+    Section 7.5.1). This is the Standard's decision model (Section 13.6.1.4).
+
+    .. versionadded:: 0.3.2
+
+    Parameters
+    ----------
+    y : array-like
+        Sale prices (numpy array, list, or pandas Series).
+    x : array-like
+        Appraised / model-predicted values, in the same order as ``y``.
+    standard : str or (float, float), default "direct"
+        The range the level must reach, as ratios to the legal level
+        (Section 13.6.1.2), in any capitalization:
+
+        - ``"direct"``: 0.90 to 1.10, "90 to 110 percent of the legally
+          required level of valuation for direct equalization or
+          revaluation", and for measuring valuation performance (Section
+          13.6.1.4). It is also Section 11.1's general standard: "a
+          valuation level between 0.90 and 1.10 is considered acceptable for
+          any class of property".
+        - ``"indirect"``: 0.95 to 1.05, "95 to 105 percent for indirect
+          equalization".
+        - your own ``(low, high)``, for "stricter local standards" (Table
+          11.1), for example ``(0.95, 1.05)``.
+    statistic : {"median", "mean", "weighted_mean"}, default "median"
+        Keyword only. The measure of level, judged by its own confidence
+        interval (Appendix D): the median (D.2, or D.4's binomial method up
+        to 30 sales), the mean (D.1) or the weighted mean (D.3). "The median
+        is the preferred measure of central tendency for evaluating
+        appraisal performance", and the weighted mean "is the generally
+        recommended measure of central tendency for indirect equalization"
+        (Section 7.4). Any capitalization; ``"weighted mean"`` works too.
+    confidence_level : float, default 0.90
+        Keyword only. Two-tailed, between 0 and 1, like every
+        ``confidence_level`` in pyRealEstate: "a 90 percent (two-tailed) or
+        95 percent (one-tailed) confidence interval should be used, except
+        for small or highly variable samples" (Section 13.6.1.3).
+    legal_level : float, default 1.0
+        Keyword only. The legally required level of assessment, as a
+        fraction of market value: 1.0 when properties are assessed at market
+        value, or for example 1/3 where the law sets 33 1/3%. The range is
+        relative to it, so that "the target is always 1.00, regardless of
+        whether the jurisdiction assesses at 100% or a fraction of market
+        value" (Section 11.2.1): with 1/3, "direct" is 0.30 to 0.3667.
+
+    Returns
+    -------
+    str or None
+        ``'PASS'`` or ``'FAIL'``. ``None`` when the confidence interval can't
+        be calculated: the median's needs at least 5 sales at 90% (see
+        ``Median_Ratio_Lower``), the mean's and the weighted mean's 2.
+
+    Raises
+    ------
+    ValueError
+        If the inputs differ in length, are empty, or are not numbers; if
+        ``standard`` is not "direct", "indirect" or a valid (low, high)
+        range; if ``statistic`` is not one of the three; if
+        ``confidence_level`` is not between 0 and 1; or if ``legal_level``
+        is not above 0 and at most 1. The options are checked first.
+
+    Warns
+    -----
+    DataQualityWarning
+        If sales are left out or appraised values look unusual (see "Data
+        checks" in the module documentation), or if the confidence interval
+        can't be calculated.
+
+    See Also
+    --------
+    Median_Ratio, Mean_Ratio, Weighted_Mean_Ratio : the level statistics.
+    Median_Ratio_Lower, Mean_Ratio_Lower, Weighted_Mean_Lower : their
+        confidence intervals.
+    COD_Conclusion : the same question for uniformity.
+
+    Notes
+    -----
+    The decision rule (Section 13.6.1.4), with (low, high) the standard's
+    range times ``legal_level`` and (lower, upper) the statistic's
+    two-tailed confidence interval::
+
+        'FAIL'  if upper < low     (the whole interval is below the range)
+             or if lower > high    (the whole interval is above the range)
+        'PASS'  otherwise          (the interval overlaps the range)
+
+    "If the confidence interval does not overlap any portion of the
+    appropriate range, equalization is performed, or revaluation orders are
+    issued" (Section 13.6.1.4). An interval touching the range passes;
+    values are compared after rounding to 10 decimal places. 'PASS' means
+    the sales do not show that the level is outside the range; it is not
+    proof that it is within it.
+
+    The Standard's worked example is Table 13.3, the median against 90% to
+    110% at a 95% level of confidence::
+
+        point   confidence interval   action   verdict
+        92%     86% to 101%           no       'PASS'
+        88%     81% to 95%            no       'PASS'  (the point is outside)
+        84%     79% to 88%            yes      'FAIL'
+
+    For the Standard's 54 example sales (Table 10.1), the median ratio is
+    0.8678, below 0.90, but its 90% interval, 0.7867 to 0.9840, overlaps
+    0.90 to 1.10: 'PASS', like Table 13.3's second case. The mean and the
+    weighted mean pass too, against 0.90 to 1.10 and against 0.95 to 1.05.
+
+    Table 6.3 names a binomial test (the median sign test) and a t-test for
+    "the level of valuation meets legal requirements", but the Standard
+    gives no procedure for them; Section 11.1 allows "statistical tests or
+    an equivalent confidence interval". The median's interval is the
+    binomial test turned into an interval (Appendix D.4 uses the binomial
+    distribution itself; D.2's ranks are its normal approximation), and the
+    mean's interval is the t-test's, so this function decides as those
+    tests do.
+
+    How often a sound jurisdiction fails: in simulations of samples whose
+    true median ratio was exactly 0.90, the median's test at 90% failed 3%
+    to 5.5% of them, at 5 to 500 sales; the mean's about 5%; the weighted
+    mean's about 7.5% at 5 sales and 5% to 6% from 10 sales (its interval
+    is a large-sample formula: see ``Weighted_Mean_Lower``). With small or
+    highly variable samples the intervals are wide and rarely exclude the
+    range. Section 13.6.1.5 describes what an oversight agency may do then:
+    lower the confidence level by 5% a year, down to 70%, or judge the point
+    estimates of 5 consecutive years.
+
+    Examples
+    --------
+    >>> from pyRealEstate import RealEstateMetrics as rem
+    >>> rem.Level_Conclusion(sales["Sale_Price"], sales["Appraised_Value"])  # the median, 0.90 to 1.10
+    >>> rem.Level_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "indirect",
+    ...                      statistic="weighted_mean")  # 0.95 to 1.05
+    >>> rem.Level_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], (0.95, 1.05))  # a local standard
+    >>> rem.Level_Conclusion(sales["Sale_Price"], sales["Assessed_Value"],
+    ...                      legal_level=1/3)  # assessed at 33 1/3% of market value
+    """
+    # The options first: nothing is calculated if one is wrong (the legal level first: the range uses it)
+    _check_legal_level(legal_level)
+    level_standard = _level_standard(standard, legal_level)
+    statistic = _check_level_statistic(statistic)
+    _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+
+    # One interval, from the helper the statistic's _Lower and _Upper functions share (it checks the data)
+    lower, upper = _LEVEL_STATISTICS[statistic](y, x, confidence_level)
+    return _level_verdict(lower, upper, level_standard)  # None with too few sales (a warning says why)
 
 
 def COD(y: np.ndarray, x: np.ndarray) -> float:
