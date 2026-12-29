@@ -1142,6 +1142,16 @@ def _level_verdict(lower: float, upper: float, standard: _LevelStandard) -> Opti
     return 'PASS'
 
 
+def _summary_level_standard(level_standard: Any, legal_level: Any) -> Optional[_LevelStandard]:
+    """
+    The summaries' ``level_standard`` with the legal level applied, after
+    checking both (``legal_level`` is checked even without a standard); None
+    when no level standard is given.
+    """
+    _check_legal_level(legal_level)
+    return None if level_standard is None else _level_standard(level_standard, legal_level)
+
+
 def Level_Conclusion(
     y: np.ndarray,
     x: np.ndarray,
@@ -3772,6 +3782,12 @@ class RatioStudySummary:
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.2
+       With a ``level_standard``, the level rows' "Result" cells give each
+       statistic's verdict against it, and the heading names it; the new
+       fields come after all the others. Without one, the summary is
+       0.3.1's.
+
     Attributes
     ----------
     n_sales, n_left_out : int
@@ -3847,6 +3863,20 @@ class RatioStudySummary:
         Only in a trimmed summary: each trimmed sale (``Sale_Price``,
         ``Appraised_Value``, ``Sale_Ratio``), labeled by its row in the input
         (Appendix C.4: "outliers removed should be identified").
+    level_standard : tuple or None
+        Only with a ``level_standard`` (None otherwise): the level range
+        compared with, as ratios with the legal level applied, as (low, high,
+        label, source), for example (0.90, 1.10, 'direct equalization,
+        revaluation or measuring valuation performance', 'Section
+        13.6.1.2'). Added in 0.3.2.
+    legal_level : float or None
+        Only with a ``level_standard``: the legally required level of
+        assessment it is relative to (1.0 at market value). Added in 0.3.2.
+    median_ratio_conclusion, mean_ratio_conclusion, weighted_mean_conclusion : str or None
+        Only with a ``level_standard``: each level statistic's verdict,
+        'PASS' or 'FAIL' by its confidence interval (``Level_Conclusion``,
+        Section 13.6.1.4); None without a level standard or when the
+        interval can't be calculated. Added in 0.3.2.
 
     Examples
     --------
@@ -3907,6 +3937,13 @@ class RatioStudySummary:
     n_trimmed: Optional[int] = None
     percent_trimmed: Optional[float] = None
     trimmed_sales: Optional[pd.DataFrame] = None
+    # Only with a level standard (level_standard=...; added in 0.3.2); None otherwise. Last, so to_dict()'s order of
+    # the fields before them is 0.3.1's.
+    level_standard: Optional[_LevelStandard] = None
+    legal_level: Optional[float] = None
+    median_ratio_conclusion: Optional[str] = None
+    mean_ratio_conclusion: Optional[str] = None
+    weighted_mean_conclusion: Optional[str] = None
 
     def __repr__(self) -> str:
         return (
@@ -3948,6 +3985,8 @@ class RatioStudySummary:
             lines.append(self._trimming_text())
         if self.cod_standard is not None:
             lines.append(f"COD standard: {_cod_standard_text(self.cod_standard)}")
+        if self.level_standard is not None:
+            lines.append(f"Level standard: {_level_standard_text(self.level_standard, self.legal_level)}")
         lines += ["", line(*header), line(*("-" * width for width in widths))]
         section = None
         for label, row in zip(labels, rows):
@@ -3998,6 +4037,8 @@ class RatioStudySummary:
             heading += f" {self._trimming_text()}."
         if self.cod_standard is not None:
             heading += f" COD standard: {_cod_standard_text(self.cod_standard)}."
+        if self.level_standard is not None:
+            heading += f" Level standard: {_level_standard_text(self.level_standard, self.legal_level)}."
         lines = [
             _markdown_text(heading),
             "",
@@ -4124,6 +4165,49 @@ def _summary_cod_result(summary: RatioStudySummary) -> str:
     return f"PASS: within {low} to {high}"
 
 
+def _level_limit_text(limit: float) -> str:
+    """A level limit as the reports print it, 2 to 4 decimals: 0.9 -> '0.90', 1.1 / 3 -> '0.3667', 0.475 -> '0.475'."""
+    whole, _, decimals = f"{limit:.4f}".rstrip("0").partition(".")
+    return f"{whole}.{decimals:0<2}"
+
+
+def _level_standard_text(standard: _LevelStandard, legal_level: float) -> str:
+    """
+    'Section 13.6.1.2, direct equalization, revaluation or measuring
+    valuation performance (0.90 to 1.10)', or 'your local standard (0.95 to
+    1.05)'; with ', relative to a legal level of 0.333333' when the legal
+    level is not 1.
+    """
+    where = f"{standard.source}, {standard.label}" if standard.source else standard.label
+    text = f"{where} ({_level_limit_text(standard.low)} to {_level_limit_text(standard.high)})"
+    if legal_level != 1.0:
+        text += f", relative to a legal level of {legal_level:g}"
+    return text
+
+
+def _summary_level_result(conclusion: Optional[str], value: float, upper: float,
+                          standard: Optional[_LevelStandard]) -> str:
+    """
+    A level row's verdict, and where its point estimate lies against the
+    range (Section 13.6.1.4; Table 13.3's second case is "PASS: below ...,
+    but its CI is not entirely below"). Empty without a level standard.
+    """
+    if standard is None:
+        return ""
+    if conclusion is None:
+        return "Not calculated (too few sales)"
+    low, high = _level_limit_text(standard.low), _level_limit_text(standard.high)
+    if conclusion == 'FAIL':  # the whole interval is on one side: below when its upper limit is below the range
+        return f"FAIL: CI entirely below {low}" if round(upper, 10) < round(standard.low, 10) else (
+            f"FAIL: CI entirely above {high}")
+    point = round(value, 10)  # a point exactly at a limit counts as within, as the verdict does
+    if point < round(standard.low, 10):
+        return f"PASS: below {low}, but its CI is not entirely below"
+    if point > round(standard.high, 10):
+        return f"PASS: above {high}, but its CI is not entirely above"
+    return f"PASS: within {low} to {high}"
+
+
 def _summary_prb_result(summary: RatioStudySummary) -> str:
     """The PRB's verdict: its whole interval against +-0.05 (``PRB_Conclusion``)."""
     if summary.prb_conclusion is None:
@@ -4153,8 +4237,10 @@ def _summary_rows(summary: RatioStudySummary) -> List[_SummaryRow]:
         rows.append(_SummaryRow(section, statistic, _as_number(value), _as_number(lower), _as_number(upper),
                                value_text, interval_text, result))
 
-    def level(statistic, value, lower, upper):
-        add("Level", statistic, value, _number_text(value, 4), lower, upper, _range_text(lower, upper, 4))
+    def level(statistic, value, lower, upper, conclusion):
+        # The Result cell is empty unless the summary has a level standard (level_standard=..., 0.3.2)
+        add("Level", statistic, value, _number_text(value, 4), lower, upper, _range_text(lower, upper, 4),
+            _summary_level_result(conclusion, value, upper, summary.level_standard))
 
     r = summary
     add("Sales", "Number of sales", r.n_sales, str(r.n_sales))
@@ -4167,9 +4253,10 @@ def _summary_rows(summary: RatioStudySummary) -> List[_SummaryRow]:
     add("Sales", "Average appraised value", r.average_appraised_value, f"${r.average_appraised_value:,.0f}")
     add("Sales", "Average sale price", r.average_sale_price, f"${r.average_sale_price:,.0f}")
 
-    level("Median ratio", r.median_ratio, r.median_ratio_lower, r.median_ratio_upper)
-    level("Mean ratio", r.mean_ratio, r.mean_ratio_lower, r.mean_ratio_upper)
-    level("Weighted mean ratio", r.weighted_mean_ratio, r.weighted_mean_lower, r.weighted_mean_upper)
+    level("Median ratio", r.median_ratio, r.median_ratio_lower, r.median_ratio_upper, r.median_ratio_conclusion)
+    level("Mean ratio", r.mean_ratio, r.mean_ratio_lower, r.mean_ratio_upper, r.mean_ratio_conclusion)
+    level("Weighted mean ratio", r.weighted_mean_ratio, r.weighted_mean_lower, r.weighted_mean_upper,
+          r.weighted_mean_conclusion)
 
     add("Uniformity", "COD", r.cod, _number_text(r.cod, 2, "%"), r.cod_lower, r.cod_upper,
         _range_text(r.cod_lower, r.cod_upper, 3, "%"), _summary_cod_result(r))
@@ -4207,6 +4294,8 @@ def Ratio_Study_Summary(
     confidence_level: float = 0.90,
     *,
     ranking_method: str = "R7",
+    level_standard: Union[str, Tuple[float, float], None] = None,
+    legal_level: float = 1.0,
 ) -> RatioStudySummary:
     """
     Ratio study summary: every statistic of a ratio study, in one table.
@@ -4240,6 +4329,11 @@ def Ratio_Study_Summary(
        ``ranking_method`` option for the VEI; the VEI's row names it in the
        table, ``print()`` and ``to_frame()`` ("VEI (R7 ranking)", which was
        "VEI").
+
+    .. versionchanged:: 0.3.2
+       The ``level_standard`` and ``legal_level`` options: each level
+       statistic's verdict against the level standard, by its confidence
+       interval (``Level_Conclusion``). Without them the summary is 0.3.1's.
 
     Parameters
     ----------
@@ -4307,6 +4401,20 @@ def Ratio_Study_Summary(
         worked example and is the default in Python (numpy), R and Excel; R6
         is the default in SPSS and NCSS. Upper or lower case is fine. It
         changes only the VEI, whose row names it ("VEI (R6 ranking)").
+    level_standard : str or (float, float), optional
+        Keyword only. The level of valuation's standard, as in
+        ``Level_Conclusion``: ``"direct"`` (0.90 to 1.10, Section
+        13.6.1.2), ``"indirect"`` (0.95 to 1.05), or your own ``(low,
+        high)``. With one, the median, mean and weighted mean rows each give
+        their verdict against it in the "Result" column, by their own
+        confidence interval (Section 13.6.1.4): "PASS: within 0.90 to 1.10",
+        "PASS: below 0.90, but its CI is not entirely below", "FAIL: CI
+        entirely below 0.90", ... Not given, the level rows have no verdict.
+    legal_level : float, default 1.0
+        Keyword only. The legally required level of assessment, as a
+        fraction of market value (1/3 for 33 1/3%), as in
+        ``Level_Conclusion``: the level standard is relative to it. Used only
+        with a ``level_standard``.
 
     Returns
     -------
@@ -4323,8 +4431,10 @@ def Ratio_Study_Summary(
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is not an accepted name or a range of two numbers
         with 0 <= low < high; if ``confidence_level`` is not between 0 and 1;
-        or if ``ranking_method`` is not "R6" or "R7". The options are checked
-        first, so nothing is calculated when one is wrong.
+        if ``ranking_method`` is not "R6" or "R7"; or if ``level_standard``
+        is not "direct", "indirect" or a valid range, or ``legal_level`` not
+        above 0 and at most 1. The options are checked first, so nothing is
+        calculated when one is wrong.
 
     Warns
     -----
@@ -4412,15 +4522,24 @@ def Ratio_Study_Summary(
     ...                        property_type=(5.0, 12.0))   # a local COD standard
     >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
     ...                        ranking_method="R6")         # the VEI as SPSS groups the sales
+    >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
+    ...                        level_standard="direct")     # the level's verdicts against 0.90 to 1.10
     """
     cod_standard = _cod_standard(property_type)  # the options are checked first: nothing is calculated if one is wrong
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
     ranking_method = _check_ranking_method(ranking_method)
-    return _ratio_study_summary(y, x, cod_standard, confidence_level, ranking_method)
+    level_standard = _summary_level_standard(level_standard, legal_level)
+    return _ratio_study_summary(y, x, cod_standard, confidence_level, ranking_method, level_standard, legal_level)
 
 
 def _ratio_study_summary(
-    y: Any, x: Any, cod_standard: Optional[_CodStandard], confidence_level: float, ranking_method: str
+    y: Any,
+    x: Any,
+    cod_standard: Optional[_CodStandard],
+    confidence_level: float,
+    ranking_method: str,
+    level_standard: Optional[_LevelStandard],
+    legal_level: float,
 ) -> RatioStudySummary:
     """``Ratio_Study_Summary``'s calculation, once its options are checked (the trimmed summaries use it too)."""
     # Calculate each statistic once. Each checks the data itself, so collect their data-quality
@@ -4453,6 +4572,10 @@ def _ratio_study_summary(
         prb, prb_t_value = float(regression.params[1]), float(regression.tvalues[1])
         prb_lower, prb_upper = (float(limit) for limit in _prb_interval(regression, confidence_level))
         prb_conclusion = _prb_verdict(prb_lower, prb_upper)
+
+    def level_verdict(lower: float, upper: float) -> Optional[str]:
+        """Level_Conclusion's rule (Section 13.6.1.4) on an interval above; None without a level standard."""
+        return None if level_standard is None else _level_verdict(lower, upper, level_standard)
 
     return RatioStudySummary(
         n_sales=len(sale_price),
@@ -4498,6 +4621,12 @@ def _ratio_study_summary(
         normality_conclusion=normality.conclusion,
         confidence_level=confidence_level,
         ranking_method=ranking_method,
+        # The level's verdicts (0.3.2), only with a level standard: Level_Conclusion's, on the intervals above
+        level_standard=level_standard,
+        legal_level=None if level_standard is None else legal_level,
+        median_ratio_conclusion=level_verdict(median_lower, median_upper),
+        mean_ratio_conclusion=level_verdict(mean_lower, mean_upper),
+        weighted_mean_conclusion=level_verdict(weighted_mean_lower, weighted_mean_upper),
     )
 
 
@@ -4939,11 +5068,14 @@ def _trimmed_summary(
     confidence_level: float,
     trim: Callable[[Any, Any], OutlierTrimResult],
     ranking_method: str,
+    level_standard: Union[str, Tuple[float, float], None],
+    legal_level: float,
 ) -> RatioStudySummary:
     """The ratio study summary of the sales ``trim`` keeps, with the trimming stated (Appendix C.4, C.6)."""
     cod_standard = _cod_standard(property_type)  # the options are checked first: nothing is calculated if one is wrong
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
     ranking_method = _check_ranking_method(ranking_method)
+    checked_level_standard = _summary_level_standard(level_standard, legal_level)
 
     # Trim, then summarize the kept sales; collect every data-quality warning of both and report each problem once.
     with warnings.catch_warnings(record=True) as caught:
@@ -4952,7 +5084,7 @@ def _trimmed_summary(
         summary = None
         if trimming.n_kept:
             summary = _ratio_study_summary(trimming.sale_price, trimming.appraised_value, cod_standard,
-                                           confidence_level, ranking_method)
+                                           confidence_level, ranking_method, checked_level_standard, legal_level)
     _reissue_once(caught)
     if summary is None:
         raise ValueError(
@@ -4981,6 +5113,8 @@ def Ratio_Study_Summary_Trimmed(
     log_ratios: bool = False,
     *,
     ranking_method: str = "R7",
+    level_standard: Union[str, Tuple[float, float], None] = None,
+    legal_level: float = 1.0,
 ) -> RatioStudySummary:
     """
     Ratio study summary after trimming outliers with the Standard's IQR method.
@@ -4998,6 +5132,10 @@ def Ratio_Study_Summary_Trimmed(
     .. versionchanged:: 0.3.1
        The SMAPE row and the ``ranking_method`` option, as in
        ``Ratio_Study_Summary``.
+
+    .. versionchanged:: 0.3.2
+       The ``level_standard`` and ``legal_level`` options, as in
+       ``Ratio_Study_Summary``: the kept sales' level verdicts.
 
     Parameters
     ----------
@@ -5021,6 +5159,12 @@ def Ratio_Study_Summary_Trimmed(
     ranking_method : {"R7", "R6"}, default "R7"
         Keyword only. How the VEI groups the sales (Appendix E.5), as in
         ``Ratio_Study_Summary``.
+    level_standard : str or (float, float), optional
+        Keyword only. The level standard, as in ``Ratio_Study_Summary``:
+        the level rows of the kept sales give their verdicts against it.
+    legal_level : float, default 1.0
+        Keyword only. The legally required level of assessment the level
+        standard is relative to, as in ``Ratio_Study_Summary``.
 
     Returns
     -------
@@ -5082,6 +5226,8 @@ def Ratio_Study_Summary_Trimmed(
         y, x, property_type, confidence_level,
         lambda y, x: Trim_Outliers(y, x, iqr_multiplier=iqr_multiplier, log_ratios=log_ratios),
         ranking_method=ranking_method,
+        level_standard=level_standard,
+        legal_level=legal_level,
     )
 
 
@@ -5093,6 +5239,8 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     ratio_limits: Tuple[float, float] = _FDOR_RATIO_LIMITS,
     *,
     ranking_method: str = "R7",
+    level_standard: Union[str, Tuple[float, float], None] = None,
+    legal_level: float = 1.0,
 ) -> RatioStudySummary:
     """
     Ratio study summary after trimming with the Florida DOR's ratio limits.
@@ -5109,6 +5257,10 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     .. versionchanged:: 0.3.1
        The SMAPE row and the ``ranking_method`` option, as in
        ``Ratio_Study_Summary``.
+
+    .. versionchanged:: 0.3.2
+       The ``level_standard`` and ``legal_level`` options, as in
+       ``Ratio_Study_Summary``: the kept sales' level verdicts.
 
     Parameters
     ----------
@@ -5127,6 +5279,12 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     ranking_method : {"R7", "R6"}, default "R7"
         Keyword only. How the VEI groups the sales (Appendix E.5), as in
         ``Ratio_Study_Summary``.
+    level_standard : str or (float, float), optional
+        Keyword only. The level standard, as in ``Ratio_Study_Summary``:
+        the level rows of the kept sales give their verdicts against it.
+    legal_level : float, default 1.0
+        Keyword only. The legally required level of assessment the level
+        standard is relative to, as in ``Ratio_Study_Summary``.
 
     Returns
     -------
@@ -5173,6 +5331,8 @@ def Ratio_Study_Summary_Trimmed_FDOR(
         y, x, property_type, confidence_level,
         lambda y, x: Trim_Outliers_FDOR(y, x, ratio_limits=ratio_limits),
         ranking_method=ranking_method,
+        level_standard=level_standard,
+        legal_level=legal_level,
     )
 
 
