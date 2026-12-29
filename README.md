@@ -27,8 +27,9 @@ function's documentation names the section it follows.
 - **A whole ratio study in one call.** `Ratio_Study_Summary` gives the statistics of the Standard's demonstration
   report (Table 10.2), each with its 90% confidence interval and a verdict, as a clean table in your notebook.
 - **Checked against the Standard's own worked examples**, number by number (see [how](https://github.com/Joshua-Data-Wizard/PyRealEstate#-how-pyrealestate-is-verified)).
-- **Confidence intervals** for the median, mean and weighted mean ratios and the COD (Appendix D), and a PASS / FAIL
-  test of the COD against the Standard's range for your property type (Tables 11.1 and 11.2).
+- **Confidence intervals** for the median, mean and weighted mean ratios and the COD (Appendix D), and PASS / FAIL
+  tests built on them: the level against 90% to 110% of your legal level (Section 13.6.1), and the COD against the
+  Standard's range for your property type (Tables 11.1 and 11.2).
 - **Vertical equity:** the 2026 Vertical Equity Indicator (VEI, Appendix E) with its charts, the PRB and the PRD.
 - **Model accuracy:** MAPE, MdAPE, SMAPE, PE10 / PE20, RMSE and R², and a **metric stability check** that shows
   which of them a few unusual sales are pushing around.
@@ -66,14 +67,14 @@ from pyRealEstate import RealEstateMetrics as rem
 sales = pd.read_csv("sales.csv")            # one row per sale
 
 summary = rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
-                                  property_type="residential")
+                                  property_type="residential", level_standard="direct")
 summary                                     # in a notebook: the table below
 print(summary)                              # in a script or a terminal: the same table as text
 ```
 
 Here is the summary of the Standard's own 54 example sales (its Table 10.1), as a notebook shows it:
 
-**Ratio Study Summary**: 54 sales, 90% confidence intervals. COD standard: Table 11.1, residential improved (5.0 to 15.0).
+**Ratio Study Summary**: 54 sales, 90% confidence intervals. COD standard: Table 11.1, residential improved (5.0 to 15.0). Level standard: Section 13.6.1.2, direct equalization, revaluation or measuring valuation performance (0.90 to 1.10).
 
 | Statistic | Value | 90% CI | Result |
 |:--|--:|--:|:--|
@@ -84,9 +85,9 @@ Here is the summary of the Standard's own 54 example sales (its Table 10.1), as 
 | Average appraised value | \$483,837 | | |
 | Average sale price | \$537,419 | | |
 | **Level** | | | |
-| Median ratio | 0.8678 | 0.7867 to 0.9840 | |
-| Mean ratio | 0.8938 | 0.8350 to 0.9526 | |
-| Weighted mean ratio | 0.9003 | 0.8359 to 0.9647 | |
+| Median ratio | 0.8678 | 0.7867 to 0.9840 | PASS: below 0.90, but its CI is not entirely below |
+| Mean ratio | 0.8938 | 0.8350 to 0.9526 | PASS: below 0.90, but its CI is not entirely below |
+| Weighted mean ratio | 0.9003 | 0.8359 to 0.9647 | PASS: within 0.90 to 1.10 |
 | **Uniformity** | | | |
 | COD | 24.65% | 21.878% to 28.618% | FAIL: CI entirely above 15.0 |
 | Within ±15% of the median ratio (coefficient of concentration) | 31.5% | | |
@@ -102,6 +103,13 @@ Here is the summary of the Standard's own 54 example sales (its Table 10.1), as 
 | PRD | 0.993 | | Within 0.98 to 1.03 |
 | **Distribution** | | | |
 | Normal distribution of ratios (Shapiro-Wilk, 0.05) | p = 0.1962 | | No significant departure from normality |
+
+The median ratio, 0.8678, is below 0.90, yet it passes: its confidence interval reaches 0.9840, inside the range, so
+these sales don't show that the level is too low. By the Standard's decision model, a level fails only when its whole
+confidence interval lies outside the range (Section 13.6.1.4, Table 13.3). The COD is tested the same way, and its
+whole interval is above 15.0. `level_standard="direct"` is 90% to 110% of market value; `"indirect"` is 95% to 105%,
+or give your own `(low, high)`. Where the law sets assessments at a fraction of market value, say so:
+`legal_level=1/3`.
 
 Every value is also an attribute (`summary.cod`, `summary.cod_lower`, `summary.pe10`, ...), and
 `summary.to_frame()` gives a DataFrame for Excel or CSV. Each statistic also has its own function, shown below.
@@ -125,6 +133,9 @@ y, x = sales["Sale_Price"], sales["Appraised_Value"]   # always the sale price f
 rem.Median_Ratio(y, x)                                 # the level the Standard prefers (Section 7.1)
 rem.Median_Ratio_Lower(y, x), rem.Median_Ratio_Upper(y, x)   # its 90% confidence interval (Appendix D)
 rem.Mean_Ratio(y, x), rem.Weighted_Mean_Ratio(y, x)    # the other measures of level (Sections 7.2, 7.3)
+rem.Level_Conclusion(y, x)                             # 'PASS' or 'FAIL': the median against 0.90 to 1.10
+rem.Level_Conclusion(y, x, "indirect", statistic="weighted_mean")   # 0.95 to 1.05, by the weighted mean
+rem.Level_Conclusion(y, x, legal_level=1/3)            # where the law assesses at a third of market value
 rem.COD(y, x)                                          # uniformity (Section 8.1.1)
 rem.COD_Lower(y, x), rem.COD_Upper(y, x)               # its confidence interval (Appendix D.6)
 rem.COD_Conclusion(y, x, "residential")                # 'PASS' or 'FAIL' against Table 11.1's 5 to 15
@@ -133,9 +144,10 @@ rem.Coefficient_of_Concentration(y, x)                 # share of ratios within 
 ```
 
 The Standard asks for confidence intervals before concluding that a statistic is out of compliance, so the verdicts
-here are built on them, not on the point estimates alone. Every `confidence_level` in pyRealEstate is two-tailed:
-0.90, the default, is the Standard's 90% interval ("90 percent (two-tailed) or 95 percent (one-tailed)", Section
-11.1.2), in the COD test too.
+here are built on them, not on the point estimates alone: 'FAIL' means the whole interval is outside the range, and
+'PASS' that the sales don't show it is. Every `confidence_level` in pyRealEstate is two-tailed: 0.90, the default, is
+the Standard's 90% interval ("90 percent (two-tailed) or 95 percent (one-tailed)", Section 11.1.2), in the level and
+COD tests too.
 
 ### Vertical equity: are low- and high-value properties treated alike?
 
@@ -308,8 +320,8 @@ Results are the same as 0.3.0's, except where this table says.
 ## ✅ How pyRealEstate is verified
 
 - **The Standard's worked examples, number by number:** its demonstration report (Table 10.2) from the 54 sales of
-  Table 10.1, the confidence intervals of Appendix D, the VEI example of Appendix E, the critical concentrations of
-  Table B.4.1, and the trimming example of Appendix C.
+  Table 10.1, the confidence intervals of Appendix D, the level decisions of Table 13.3, the VEI example of Appendix
+  E, the critical concentrations of Table B.4.1, and the trimming example of Appendix C.
 - **Independent reference implementations:** the formulas written out again, step by step from the Standard, with only
   Python's standard library (most in exact fractions), and compared with the library on thousands of samples.
 - **About 4,900 tests, at both ends of what is supported:** Python 3.10 with every dependency at its oldest supported
