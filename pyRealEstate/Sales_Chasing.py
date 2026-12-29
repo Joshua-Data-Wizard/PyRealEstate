@@ -47,7 +47,7 @@ are kept, each with a ``DataQualityWarning``, and impossible inputs raise a
 
 import math
 import numbers
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, List, NamedTuple, Optional, Tuple
 
 import numpy as np
@@ -112,6 +112,9 @@ class RatioConcentrationResult:
 
     ``print(result)`` shows a plain-English report. The values are read-only.
 
+    .. versionchanged:: 0.3.2
+       The ``sales`` table: which sales each range counts.
+
     Attributes
     ----------
     n_sales : int
@@ -139,6 +142,12 @@ class RatioConcentrationResult:
         for sales chasing'`` (either share is at or above the critical
         proportion), ``'No unusual concentration of ratios'``, or ``'Not
         enough sales (fewer than 30)'``.
+    sales : pandas.DataFrame
+        One row per usable sale, labeled like the input's rows:
+        ``Sale_Ratio``, and ``Near_Median`` and ``Near_100`` (True for the
+        sales within +-2% of the median ratio, and of 100%). These are the
+        sales to look at first in the investigation the Standard asks for.
+        Added in 0.3.2; not compared by ``==``.
 
     Examples
     --------
@@ -147,6 +156,7 @@ class RatioConcentrationResult:
     >>> result.share_near_median, result.share_near_100, result.critical_proportion
     >>> result.conclusion
     >>> print(result)                  # plain-English report
+    >>> result.sales[result.sales["Near_100"]]   # the sales within +-2% of 100%
     """
 
     n_sales: int
@@ -158,6 +168,9 @@ class RatioConcentrationResult:
     expected_proportion: float
     critical_proportion: float
     conclusion: str
+    # Last, so the fields above keep their 0.3.1 order. Not compared: two results are equal when their numbers are
+    # (as in 0.3.1), and a DataFrame can't be compared with == anyway.
+    sales: Optional[pd.DataFrame] = field(default=None, compare=False)
 
     def __repr__(self) -> str:
         return (
@@ -226,14 +239,15 @@ def _critical_concentration(minimum_cod: float) -> Tuple[float, float]:
     return expected, critical
 
 
-def _share_within_range(ratio: np.ndarray, center: float) -> float:
+def _within_range(ratio: np.ndarray, center: float) -> np.ndarray:
     """
-    The share of the ratios within +-2% of ``center`` (center x 0.98 to
-    center x 1.02, edges included, as ``RealEstateMetrics.Coefficient_of_Concentration``
-    counts them). Distances are compared to 10 decimals, so a ratio exactly on
-    an edge counts: in floating point, |0.98 - 1| is 0.020000000000000018.
+    Which ratios are within +-2% of ``center`` (center x 0.98 to center x
+    1.02, edges included, as ``RealEstateMetrics.Coefficient_of_Concentration``
+    counts them): True or False for each. Distances are compared to 10
+    decimals, so a ratio exactly on an edge counts: in floating point,
+    |0.98 - 1| is 0.020000000000000018.
     """
-    return float(np.mean(_within(ratio, center, _B4_RANGE)))
+    return _within(ratio, center, _B4_RANGE)
 
 
 def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) -> RatioConcentrationResult:
@@ -253,6 +267,10 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
     It needs only the sale prices and appraised values of a ratio study, so
     oversight agencies without access to every parcel's values can use it
     too (Appendix B).
+
+    .. versionchanged:: 0.3.2
+       The result's ``sales`` table: every usable sale's ratio, and whether
+       each range counts it. Every other value is 0.3.1's.
 
     Parameters
     ----------
@@ -278,7 +296,9 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
         of 100% (``share_near_100``), the ``expected_proportion`` and
         ``critical_proportion`` for ``minimum_cod``, the ``conclusion``, and
         the sales' ``n_sales``, ``median_ratio`` and ``cod``.
-        ``print(result)`` shows a plain-English report.
+        ``print(result)`` shows a plain-English report. ``result.sales``
+        lists every usable sale with its ratio and whether each range counts
+        it (new in 0.3.2).
 
     Raises
     ------
@@ -359,9 +379,10 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
     >>> result.conclusion
     >>> sc.Ratio_Concentration(sales["Sale_Price"], sales["Appraised_Value"],
     ...                        minimum_cod=8.0)  # a stratum where 8% is the lowest COD achievable
+    >>> result.sales[result.sales["Near_100"]]   # the sales to look at first: within +-2% of 100%
     """
     _check_minimum_cod(minimum_cod)
-    sale_price, appraised_value = _sales_pairs(y, x)
+    sale_price, appraised_value, row_labels, _ = _sales_pairs(y, x, return_rows=True)
     ratio = appraised_value / sale_price
     n_sales = len(ratio)
 
@@ -369,8 +390,11 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
     median_ratio = np.median(ratio)
     cod = 100 * ((np.sum(np.abs(ratio - median_ratio)) / n_sales) / median_ratio)
 
-    share_near_median = _share_within_range(ratio, median_ratio)
-    share_near_100 = _share_within_range(ratio, 1.0)
+    # Which sales each range counts; each share is the fraction of them
+    near_median = _within_range(ratio, median_ratio)
+    near_100 = _within_range(ratio, 1.0)
+    share_near_median = float(np.mean(near_median))
+    share_near_100 = float(np.mean(near_100))
     expected, critical = _critical_concentration(minimum_cod)
 
     if n_sales < _B4_MINIMUM_SALES:
@@ -395,6 +419,8 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
         expected_proportion=expected,
         critical_proportion=critical,
         conclusion=conclusion,
+        sales=pd.DataFrame({"Sale_Ratio": ratio, "Near_Median": near_median, "Near_100": near_100},
+                           index=row_labels),
     )
 
 
