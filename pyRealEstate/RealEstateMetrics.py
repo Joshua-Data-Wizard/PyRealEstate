@@ -1048,12 +1048,12 @@ def Weighted_Mean_Upper(y: np.ndarray, x: np.ndarray, confidence_level: float = 
 # ---------------------------------------------------------------------------
 
 class _LevelStandard(NamedTuple):
-    """A level range as ratios (the legal level applied), and what it is."""
+    """A level range as ratios (the legal level applied), and what it is (in _CodStandard's order)."""
 
     low: float
     high: float
-    label: str  # what the range is for, or "your local standard"
     source: Optional[str]  # "Section 13.6.1.2"; None for the user's own range
+    label: str  # what the range is for, or "your local standard"
 
 
 # The Standard's named ranges, as fractions of the legally required level (Section 13.6.1.2)
@@ -1094,7 +1094,9 @@ def _level_standard(standard: Any, legal_level: float) -> _LevelStandard:
         name = _simplified_name(standard)
         if name in _LEVEL_STANDARDS:
             low, high, label = _LEVEL_STANDARDS[name]
-            return _LevelStandard(low * legal_level, high * legal_level, label, "Section 13.6.1.2")
+            return _LevelStandard(
+                low=low * legal_level, high=high * legal_level, source="Section 13.6.1.2", label=label
+            )
     elif isinstance(standard, (tuple, list)) and len(standard) == 2:
         low, high = standard
         if (
@@ -1102,7 +1104,9 @@ def _level_standard(standard: Any, legal_level: float) -> _LevelStandard:
             and math.isfinite(low) and math.isfinite(high)
             and 0 < low < high
         ):
-            return _LevelStandard(float(low) * legal_level, float(high) * legal_level, "your local standard", None)
+            return _LevelStandard(
+                low=float(low) * legal_level, high=float(high) * legal_level, source=None, label="your local standard"
+            )
         raise ValueError(
             "standard: a local level range must be two numbers (low, high) with 0 < low < high, as ratios to the "
             f"legal level, for example (0.95, 1.05); not {standard!r}."
@@ -3866,9 +3870,9 @@ class RatioStudySummary:
     level_standard : tuple or None
         Only with a ``level_standard`` (None otherwise): the level range
         compared with, as ratios with the legal level applied, as (low, high,
-        label, source), for example (0.90, 1.10, 'direct equalization,
-        revaluation or measuring valuation performance', 'Section
-        13.6.1.2'). Added in 0.3.2.
+        source, label) like ``cod_standard``, for example (0.90, 1.10,
+        'Section 13.6.1.2', 'direct equalization, revaluation or measuring
+        valuation performance'). Added in 0.3.2.
     legal_level : float or None
         Only with a ``level_standard``: the legally required level of
         assessment it is relative to (1.0 at market value). Added in 0.3.2.
