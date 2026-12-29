@@ -243,7 +243,26 @@ less, is left out with a `DataQualityWarning` that says how many and which rows;
 kept, with a warning to check it; and inputs that can't work (different lengths, no numbers) raise a clear error.
 Pandas columns are paired by position, so a filtered DataFrame is safe.
 
-## 🆕 What's new in 0.3.0
+## 🆕 What's new in 0.3.x
+
+Each 0.3 release, newest first. Every detail is on the wiki:
+[What's New in 0.3.x](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Whats-New-in-0.3.x).
+
+### 0.3.1
+
+- ⚠️ **The COD test's `confidence_level` is two-tailed**, like every other in pyRealEstate. `COD_Conclusion` and
+  `COD_Cutoff` called without a level give the same results as 0.3.0. A level you pass now means the two-tailed
+  interval's: in 0.3.0, `confidence_level=0.90` ran an 80% test. To repeat a 0.3.0 result, pass the same number as
+  `one_sided_level`. Until 0.4.0, a level given as `confidence_level` brings a notice saying so.
+- **SMAPE**, the symmetric mean absolute percentage error: `SMAPE(y, x)`, and a row after the MdAPE in the summaries
+  and the metric stability check.
+- **R6 or R7 wherever a VEI is calculated:** the summaries and the stability check take `ranking_method`, as `VEI`
+  does, and their tables name it: "VEI (R7 ranking)".
+- **Options added since 0.3.1 are written by name** (keyword-only), so no argument's position ever shifts.
+- A note for Windows users on deep folders (in "Installation"), docstring examples that run on a plain install, and a
+  wiki note on repeated data warnings.
+
+### 0.3.0
 
 0.3.0 is the biggest release yet: the library was reviewed against the 2026 *Standard on Ratio Studies* from top to
 bottom.
@@ -264,7 +283,19 @@ bottom.
 - **Data checks** with clear warnings everywhere, faster imports, new time-trend charts, `MLR_Time_Trend` fixed,
   seaborn no longer needed, and tested minimum versions of every dependency.
 
-## ⬆️ Upgrading from 0.2
+## ⬆️ Upgrading
+
+### From 0.3.0 to 0.3.1
+
+Results are the same as 0.3.0's, except where this table says.
+
+| In 0.3.0 | In 0.3.1 |
+|---|---|
+| `COD_Conclusion` / `COD_Cutoff`: `confidence_level` was one-sided (0.95 by default) | **A changed meaning:** two-tailed (0.90 by default), like every other `confidence_level`. Calls without a level give the same results. To repeat a 0.3.0 result, pass the same number as `one_sided_level` (0.3.0's `confidence_level=0.95` is `one_sided_level=0.95`). |
+| The summaries' and the stability check's `to_frame()` had a row "VEI" | It reads "VEI (R7 ranking)", or R6: look it up by that name. `to_dict()`, the attributes (`summary.vei`) and the stability check's `values` and `stability` still say "vei" / "VEI". |
+| The rows after the MdAPE | Move down one: SMAPE is the new row after the MdAPE, in the summaries and the stability check. Code that reads rows by position shifts. |
+
+### From 0.2 to 0.3
 
 | In 0.2 | In 0.3.0 |
 |---|---|
@@ -281,7 +312,7 @@ bottom.
   Table B.4.1, and the trimming example of Appendix C.
 - **Independent reference implementations:** the formulas written out again, step by step from the Standard, with only
   Python's standard library (most in exact fractions), and compared with the library on thousands of samples.
-- **About 3,700 tests, at both ends of what is supported:** Python 3.10 with every dependency at its oldest supported
+- **About 4,900 tests, at both ends of what is supported:** Python 3.10 with every dependency at its oldest supported
   version, and Python 3.13 with the newest.
 - **Where the Standard is silent, it says so.** When a statistic is not in the Standard (MAPE's formula, SMAPE, PE10,
   RMSE), or a choice had to be made (the B.3 split-sample test), the documentation says so plainly.
@@ -302,7 +333,7 @@ example. Use `help(rem.Ratio_Study_Summary)`, or your editor's hover. The
 - [Time Trending](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Time-Trending)
 - [Pre Processing](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Pre-Processing)
 - [Data Checks](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Data-Checks)
-- [What's New in 0.3.0](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Whats-New-in-0.3.0)
+- [What's New in 0.3.x](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Whats-New-in-0.3.x)
 
 ## 🤝 Contributing
 
