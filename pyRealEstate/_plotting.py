@@ -1,6 +1,6 @@
 """
-The shared look of pyRealEstate's charts (private; used by RealEstateMetrics
-and Time_Trending).
+The shared look of pyRealEstate's charts (private; used by RealEstateMetrics,
+Sales_Chasing and Time_Trending).
 
 Every chart has a warm off-white background, light gridlines, no top or right
 frame, muted tick labels, and a bold title with a short subtitle above the

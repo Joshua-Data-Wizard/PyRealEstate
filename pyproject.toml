@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 # Package information shown on PyPI.
 [project]
 name = "pyRealEstate"
-version = "0.3.0"
+version = "0.3.1"
 description = "Ratio studies for mass appraisal: level, uniformity and vertical equity, sales chasing, outlier trimming, and time trending"
 readme = "README.md"
 license = "MIT"

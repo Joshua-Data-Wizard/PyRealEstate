@@ -1,11 +1,12 @@
 """
 Ratio-study statistics for mass appraisal: the median, mean and weighted
 mean sale ratios and the COD, each with its confidence interval; whether the
-COD meets the Standard for a property type; the MAPE, MdAPE, coefficient of
-concentration and PE10 / PE20; the RMSE and R-squared; the PRD, PRB, VEI; a
-test of normality; the Kruskal-Wallis and Mann-Whitney tests; outlier trimming
-(Appendix C); the ratio study summary of them all, untrimmed or trimmed; and a
-check of how stable each metric is across folds of the sales.
+COD meets the Standard for a property type; the MAPE, MdAPE, SMAPE,
+coefficient of concentration and PE10 / PE20; the RMSE and R-squared; the
+PRD, PRB, VEI; a test of normality; the Kruskal-Wallis and Mann-Whitney
+tests; outlier trimming (Appendix C); the ratio study summary of them all,
+untrimmed or trimmed; and a check of how stable each metric is across folds
+of the sales.
 
 Argument convention used by every function in this module::
 
@@ -1378,9 +1379,75 @@ def COD_Upper(y: np.ndarray, x: np.ndarray, confidence_level: float = 0.90) -> f
 
 # ---------------------------------------------------------------------------
 # Does the COD meet the Standard? (Section 11.2; Appendix D.6 and D.8)
+#
+# The confidence level. The Standard states it two ways: "a 90 percent
+# (two-tailed) or 95 percent (one-tailed) confidence level should be used"
+# (Section 11.1.2). Like every confidence_level in this module, the COD
+# tests' is two-tailed (since 0.3.1; in 0.3.0 it was one-sided), and
+# one_sided_level takes the other wording. The two tests need different
+# forms of it: the interval test compares the lower limit of the two-tailed
+# interval with the maximum (COD_Lower), and the tolerance test (D.8) takes a
+# one-sided chi-square. _cod_test_level gives both, from whichever the caller
+# gave.
 # ---------------------------------------------------------------------------
 
 _COD_TEST_METHODS = ("interval", "tolerance")
+_COD_TEST_DEFAULT_LEVEL = 0.90  # two-tailed: the Standard's 90% interval, which is 95% one-sided (Section 11.1.2)
+_COD_LEVEL_NOTICE = "two-tailed since pyRealEstate 0.3.1"  # in the notice for a level given as confidence_level
+
+
+class _CodTestLevel(NamedTuple):
+    """The COD tests' confidence level in both of the Standard's forms (Section 11.1.2)."""
+
+    two_tailed: float  # the interval test: 'FAIL' when this interval lies entirely above the maximum (0.90)
+    one_sided: float  # the tolerance test: D.8's chi-square at this level (0.95, Table D.8.1)
+
+
+def _cod_test_level(
+    confidence_level: Optional[float], one_sided_level: Optional[float], function_name: str
+) -> _CodTestLevel:
+    """
+    The COD tests' level from the caller's arguments, checked:
+    ``confidence_level`` (two-tailed), ``one_sided_level`` (0.3.0's meaning
+    of ``confidence_level``), or neither (the Standard's 90%, which is 95%
+    one-sided). The level the caller gave is used exactly as given and the
+    other form is derived from it, rounded to 15 decimals because in
+    floating point, for example, 2 * 0.95 - 1 is 0.8999999999999999.
+    """
+    if confidence_level is not None and one_sided_level is not None:
+        raise ValueError(
+            f"{function_name} takes confidence_level (two-tailed, for example 0.90) or one_sided_level (for "
+            "example 0.95), not both."
+        )
+    if one_sided_level is not None:
+        _check_one_sided_level(one_sided_level)
+        return _CodTestLevel(two_tailed=round(2 * one_sided_level - 1, 15), one_sided=one_sided_level)
+    if confidence_level is None:
+        confidence_level = _COD_TEST_DEFAULT_LEVEL
+    _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+    return _CodTestLevel(two_tailed=confidence_level, one_sided=round((1 + confidence_level) / 2, 15))
+
+
+def _notice_two_tailed_level(function_name: str, confidence_level: float) -> None:
+    """
+    Tell a caller who gave ``confidence_level`` that its meaning changed in
+    0.3.1, from one-sided to two-tailed, and how to repeat a 0.3.0 result,
+    so a changed result is never silent. A UserWarning, which Python shows
+    by default, pointing at the caller's line. (It can come with every call
+    in a loop: the COD tests collect their data warnings with
+    warnings.catch_warnings, which resets Python's memory of the warnings
+    already shown.) Called only after every option is checked. Remove in
+    0.4.0.
+    """
+    level = float(confidence_level)  # so a numpy number reads as 0.9, not np.float64(0.9)
+    warnings.warn(
+        f"{function_name}'s confidence_level is {_COD_LEVEL_NOTICE}, like every confidence_level in "
+        f"pyRealEstate: {level!r} means the {_percent(level)} two-tailed interval ({_percent((1 + level) / 2)} "
+        f"one-sided). In 0.3.0 it was one-sided; to repeat a 0.3.0 result, pass one_sided_level={level!r} "
+        "instead. This notice goes away in pyRealEstate 0.4.0.",
+        UserWarning,
+        stacklevel=3,  # past this helper and the COD test, to the line that called it
+    )
 
 
 def _required_cod_standard(property_type: Any, function_name: str) -> "_CodStandard":
@@ -1395,13 +1462,13 @@ def _required_cod_standard(property_type: Any, function_name: str) -> "_CodStand
     return standard
 
 
-def _check_one_sided_level(confidence_level: float) -> None:
-    """Raise a ValueError unless ``confidence_level`` is a one-sided level, above 0.5 and below 1."""
-    _check_fraction(confidence_level, "confidence_level", "for example 0.95 for 95%")
-    if confidence_level <= 0.5:
+def _check_one_sided_level(one_sided_level: float) -> None:
+    """Raise a ValueError unless ``one_sided_level`` is above 0.5 and below 1."""
+    _check_fraction(one_sided_level, "one_sided_level", "for example 0.95 for 95%")
+    if one_sided_level <= 0.5:
         raise ValueError(
-            "confidence_level must be above 0.5: it is one-sided (for example 0.95 for 95%), "
-            f"not {confidence_level!r}."
+            "one_sided_level must be above 0.5 (for example 0.95, which is the 90% two-tailed interval), "
+            f"not {one_sided_level!r}."
         )
 
 
@@ -1430,22 +1497,42 @@ def _cod_verdict(compared: float, limit: float) -> Optional[str]:
     return 'PASS'
 
 
-def _cod_tolerance_factor(n: int, confidence_level: float) -> float:
+def _cod_tolerance_factor(n: int, one_sided_level: float) -> float:
     """
     Appendix D.8: TF = sqrt(chi-square / (n - 1)), with chi-square the value a
     chi-square distribution with n - 1 degrees of freedom exceeds with
-    probability 1 - confidence_level (Excel: CHISQ.INV.RT(0.05, n - 1) for 95%).
+    probability 1 - one_sided_level (Excel: CHISQ.INV.RT(0.05, n - 1) for 95%).
     """
     from scipy import stats  # imported here: slow to import (see top of module)
 
-    return math.sqrt(stats.chi2.ppf(confidence_level, n - 1) / (n - 1))
+    return math.sqrt(stats.chi2.ppf(one_sided_level, n - 1) / (n - 1))
+
+
+def _cod_cutoff(y: Any, x: Any, standard: "_CodStandard", one_sided_level: float) -> float:
+    """
+    D.8's cutoff COD for the usable sales: TF * the standard's maximum. NaN,
+    with a warning, below 2 sales. Shared by ``COD_Cutoff`` and
+    ``COD_Conclusion``'s tolerance test, whose options are already checked.
+    """
+    y, x = _sales_pairs(y, x)
+    n = len(y)
+    if n < 2:
+        _warn_data_quality(
+            "The tolerance test of the COD needs at least 2 sales (Standard on Ratio Studies, Appendix D.8: "
+            "its chi-square value has n - 1 degrees of freedom), but only 1 usable sale was given. The cutoff "
+            "is left empty (NaN)."
+        )
+        return math.nan
+    return _cod_tolerance_factor(n, one_sided_level) * standard.high
 
 
 def COD_Cutoff(
     y: np.ndarray,
     x: np.ndarray,
     property_type: Union[str, Tuple[float, float]],
-    confidence_level: float = 0.95,
+    confidence_level: Optional[float] = None,
+    *,
+    one_sided_level: Optional[float] = None,
 ) -> float:
     """
     The highest COD the sales can have before the Standard's tolerance test
@@ -1461,6 +1548,14 @@ def COD_Cutoff(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       ``confidence_level`` is two-tailed, like every other
+       ``confidence_level`` in pyRealEstate; in 0.3.0 it was one-sided. The
+       default test is the same (90% two-tailed, 95% one-sided). To repeat
+       a 0.3.0 result, pass the same number as ``one_sided_level``: 0.3.0's
+       ``confidence_level=0.95`` is ``one_sided_level=0.95``, or
+       ``confidence_level=0.90``, now.
+
     Parameters
     ----------
     y : array-like
@@ -1472,9 +1567,16 @@ def COD_Cutoff(
         11.1 and 11.2 (for example ``"residential"``; ``Ratio_Study_Summary``
         lists every name with its range), or your own ``(low, high)`` range.
         The high end of the range is the maximum COD.
-    confidence_level : float, default 0.95
-        One-sided confidence level, above 0.5 and below 1. The Standard's
-        Table D.8.1 uses 95%.
+    confidence_level : float, optional
+        Two-tailed, between 0 and 1, like every ``confidence_level`` in
+        pyRealEstate. Not given, 0.90: the Standard's "90 percent
+        (two-tailed) or 95 percent (one-tailed)" level (Section 11.1.2),
+        which is Table D.8.1's 95% one-sided. The tolerance factor uses the
+        one-sided level, (1 + confidence_level) / 2.
+    one_sided_level : float, optional
+        Keyword only. The level stated one-sided instead, above 0.5 and below
+        1, as Table D.8.1 states it (0.95), and as ``confidence_level`` meant
+        in pyRealEstate 0.3.0. Give this or ``confidence_level``, not both.
 
     Returns
     -------
@@ -1486,13 +1588,19 @@ def COD_Cutoff(
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is "none", None, an unknown name, or not a valid
-        range; or if ``confidence_level`` is not above 0.5 and below 1.
+        range; if ``confidence_level`` is not between 0 and 1, or
+        ``one_sided_level`` not above 0.5 and below 1; or if both are given.
+        The options are checked first.
 
     Warns
     -----
     DataQualityWarning
         If sales are left out or appraised values look unusual (see "Data
         checks" in the module documentation), or with fewer than 2 sales.
+    UserWarning
+        When ``confidence_level`` is given, until pyRealEstate 0.4.0: a
+        notice that its meaning changed in 0.3.1, and how to repeat a 0.3.0
+        result. No notice without a level or with ``one_sided_level``.
 
     See Also
     --------
@@ -1508,11 +1616,12 @@ def COD_Cutoff(
 
     where n is the number of sales and chi-square is the value a chi-square
     distribution with n - 1 degrees of freedom exceeds with probability
-    1 - confidence_level (in Excel, ``CHISQ.INV.RT(0.05, n - 1)`` for 95%).
-    For example, a maximum COD of 20 and 30 sales give TF = 1.2114 and a
-    cutoff of 24.23, as in Table D.8.1 (the text's worked example multiplies
-    the rounded 1.21 and prints 24.20). For the Standard's 54 example sales
-    as residential property (maximum 15), the cutoff is 17.36.
+    1 - the one-sided level (in Excel, ``CHISQ.INV.RT(0.05, n - 1)`` for 95%
+    one-sided, the default). For example, a maximum COD of 20 and 30 sales
+    give TF = 1.2114 and a cutoff of 24.23, as in Table D.8.1 (the text's
+    worked example multiplies the rounded 1.21 and prints 24.20). For the
+    Standard's 54 example sales as residential property (maximum 15), the
+    cutoff is 17.36.
 
     The test assumes approximately normally distributed ratios (D.8). In
     simulations of samples whose true COD was exactly the maximum, it
@@ -1526,27 +1635,25 @@ def COD_Cutoff(
     >>> from pyRealEstate import RealEstateMetrics as rem
     >>> rem.COD_Cutoff(sales["Sale_Price"], sales["Appraised_Value"], "residential")
     >>> rem.COD_Cutoff(sales["Sale_Price"], sales["Appraised_Value"], (5.0, 12.0))
+    >>> rem.COD_Cutoff(sales["Sale_Price"], sales["Appraised_Value"], "residential",
+    ...                one_sided_level=0.99)   # 99% one-sided, stated as Table D.8.1 states its 95%
     """
-    _check_one_sided_level(confidence_level)
+    # The options first: nothing is calculated (or noticed) if one is wrong
+    level = _cod_test_level(confidence_level, one_sided_level, "COD_Cutoff")
     standard = _required_cod_standard(property_type, "COD_Cutoff")
-    y, x = _sales_pairs(y, x)
-    n = len(y)
-    if n < 2:
-        _warn_data_quality(
-            "The tolerance test of the COD needs at least 2 sales (Standard on Ratio Studies, Appendix D.8: "
-            "its chi-square value has n - 1 degrees of freedom), but only 1 usable sale was given. The cutoff "
-            "is left empty (NaN)."
-        )
-        return math.nan
-    return _cod_tolerance_factor(n, confidence_level) * standard.high
+    if confidence_level is not None:
+        _notice_two_tailed_level("COD_Cutoff", confidence_level)
+    return _cod_cutoff(y, x, standard, level.one_sided)
 
 
 def COD_Conclusion(
     y: np.ndarray,
     x: np.ndarray,
     property_type: Union[str, Tuple[float, float]],
-    confidence_level: float = 0.95,
+    confidence_level: Optional[float] = None,
     method: str = "interval",
+    *,
+    one_sided_level: Optional[float] = None,
 ) -> Optional[str]:
     """
     Does the COD meet the Standard for a property type? ``'PASS'`` or ``'FAIL'``.
@@ -1560,6 +1667,15 @@ def COD_Conclusion(
 
     .. versionadded:: 0.3.0
 
+    .. versionchanged:: 0.3.1
+       ``confidence_level`` is two-tailed, like every other
+       ``confidence_level`` in pyRealEstate; in 0.3.0 it was one-sided, so
+       ``confidence_level=0.90`` ran an 80% test. The default test is the
+       same (90% two-tailed, 95% one-sided), and the verdict now always
+       matches the interval ``COD_Lower`` / ``COD_Upper`` and
+       ``Ratio_Study_Summary`` give at the same ``confidence_level``. To
+       repeat a 0.3.0 result, pass the same number as ``one_sided_level``.
+
     Parameters
     ----------
     y : array-like
@@ -1571,14 +1687,23 @@ def COD_Conclusion(
         11.1 and 11.2 (for example ``"residential"``; ``Ratio_Study_Summary``
         lists every name with its range), or your own ``(low, high)`` range.
         The high end of the range is the maximum COD.
-    confidence_level : float, default 0.95
-        One-sided confidence level, above 0.5 and below 1. 95% one-sided is
-        the same test as 90% two-tailed (Section 11.1.2).
+    confidence_level : float, optional
+        Two-tailed, between 0 and 1, like every ``confidence_level`` in
+        pyRealEstate. Not given, 0.90, the Standard's level: "a 90 percent
+        (two-tailed) or 95 percent (one-tailed) confidence level should be
+        used" (Section 11.1.2). The interval test fails when this interval
+        lies entirely above the maximum; the tolerance test uses the
+        one-sided level, (1 + confidence_level) / 2.
     method : {"interval", "tolerance"}, default "interval"
         ``"interval"``: 'FAIL' when the COD's confidence interval lies
         entirely above the maximum (Section 11.2, Appendix D.6).
         ``"tolerance"``: 'FAIL' when the COD is above ``COD_Cutoff``
         (Appendix D.8). Any capitalization.
+    one_sided_level : float, optional
+        Keyword only. The level stated one-sided instead, above 0.5 and below
+        1 (0.95 is the default test), as Table D.8.1 states it and as
+        ``confidence_level`` meant in pyRealEstate 0.3.0. Give this or
+        ``confidence_level``, not both.
 
     Returns
     -------
@@ -1592,8 +1717,10 @@ def COD_Conclusion(
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is "none", None, an unknown name, or not a valid
-        range; if ``confidence_level`` is not above 0.5 and below 1; or if
-        ``method`` is not "interval" or "tolerance".
+        range; if ``confidence_level`` is not between 0 and 1, or
+        ``one_sided_level`` not above 0.5 and below 1, or both are given; or
+        if ``method`` is not "interval" or "tolerance". The options are
+        checked first.
 
     Warns
     -----
@@ -1602,6 +1729,10 @@ def COD_Conclusion(
         checks" in the module documentation; each problem is reported once),
         if the test can't be done, or if the COD is below the range for the
         property type (see Notes).
+    UserWarning
+        When ``confidence_level`` is given, until pyRealEstate 0.4.0: a
+        notice that its meaning changed in 0.3.1, and how to repeat a 0.3.0
+        result. No notice without a level or with ``one_sided_level``.
 
     See Also
     --------
@@ -1613,11 +1744,13 @@ def COD_Conclusion(
     The decision rule, with the maximum COD the high end of the property
     type's range::
 
-        method="interval":   'FAIL' if the lower limit of the COD's two-tailed
-                             interval at 2 * confidence_level - 1 is above the
-                             maximum (for 95%: COD_Lower(..., 0.90))
+        method="interval":   'FAIL' if COD_Lower(..., confidence_level), the
+                             lower limit of the COD's two-tailed interval, is
+                             above the maximum: the whole interval lies above
+                             it (by default the 90% interval)
         method="tolerance":  'FAIL' if the COD is above COD_Cutoff(...)
-                             (TF * maximum COD)
+                             (TF * maximum COD, TF at the one-sided level
+                             (1 + confidence_level) / 2: 95% by default)
         otherwise            'PASS'
 
     A COD or limit exactly at the maximum or cutoff passes ("If Study COD <=
@@ -1629,8 +1762,9 @@ def COD_Conclusion(
     true COD was exactly the maximum, it rejected about 5% of them, as
     intended, whatever the shape of the ratios; the tolerance test rejected
     4-8%, and 12-15% when 5% of the ratios were untrimmed outliers. The
-    interval test also matches the 90% interval ``Ratio_Study_Summary``
-    shows, and it is the rule of ``PRB_Conclusion`` and ``VEI_Conclusion``.
+    interval test also matches the interval ``Ratio_Study_Summary`` shows
+    at the same ``confidence_level`` (its COD verdict is this test), and it
+    is the rule of ``PRB_Conclusion`` and ``VEI_Conclusion``.
     The tolerance test is the Standard's simple spreadsheet method: choose it
     to match a calculation done that way.
 
@@ -1651,10 +1785,15 @@ def COD_Conclusion(
     >>> rem.COD_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "residential")
     >>> rem.COD_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "vacant land",
     ...                    method="tolerance")
+    >>> rem.COD_Conclusion(sales["Sale_Price"], sales["Appraised_Value"], "residential",
+    ...                    confidence_level=0.95)   # the 95% interval
     """
-    _check_one_sided_level(confidence_level)
+    # The options first: nothing is calculated (or noticed) if one is wrong
+    level = _cod_test_level(confidence_level, one_sided_level, "COD_Conclusion")
     standard = _required_cod_standard(property_type, "COD_Conclusion")
     method = _check_cod_test_method(method)
+    if confidence_level is not None:
+        _notice_two_tailed_level("COD_Conclusion", confidence_level)
 
     # The COD and its interval (or cutoff) each check the data: collect their
     # data-quality warnings and report each problem once.
@@ -1662,13 +1801,12 @@ def COD_Conclusion(
         warnings.simplefilter("always", DataQualityWarning)
         cod = COD(y, x)
         if method == "interval":
-            # The one-sided lower limit is the lower limit of the two-tailed interval at 2 * level - 1
-            # (95% -> 90%). Rounded, because in floating point 2 * 0.95 - 1 is 0.8999999999999999.
-            compared = COD_Lower(y, x, confidence_level=round(2 * confidence_level - 1, 15))
+            # 'FAIL' when the whole two-tailed interval lies above the maximum, that is, its lower limit does
+            compared = COD_Lower(y, x, confidence_level=level.two_tailed)
             limit = standard.high
         else:
             compared = cod
-            limit = COD_Cutoff(y, x, property_type, confidence_level)
+            limit = _cod_cutoff(y, x, standard, level.one_sided)
     _reissue_once(caught)
 
     if round(cod, 10) < standard.low:
@@ -1685,7 +1823,8 @@ def COD_Conclusion(
 # ---------------------------------------------------------------------------
 # Other measures of variability (Standard on Ratio Studies 2026, Section
 # 8.1.3): the MAPE, the MdAPE and the coefficient of concentration; and
-# PE10 / PE20, from the testing of automated valuation models
+# PE10 / PE20 and the SMAPE, from the testing of valuation models (not in
+# the Standard)
 # ---------------------------------------------------------------------------
 
 def _absolute_percentage_errors(y: Any, x: Any) -> np.ndarray:
@@ -1768,6 +1907,8 @@ def MAPE(y: np.ndarray, x: np.ndarray) -> float:
     See Also
     --------
     MdAPE : the typical error, less affected by a few very wrong values.
+    SMAPE : the error relative to the average of the price and the value:
+        twice and half the price count the same, and no sale scores over 200.
     PE : the percentage of sales appraised within +-10% (or another width)
         of their sale price.
     COD : uniformity, measured around the median ratio instead of the sale
@@ -1870,6 +2011,108 @@ def MdAPE(y: np.ndarray, x: np.ndarray) -> float:
     >>> rem.MdAPE([100_000] * 3, [90_000, 104_000, 120_000])  # errors of 10%, 4%, 20%: 10.0
     """
     return float(np.median(_absolute_percentage_errors(y, x)))
+
+
+def SMAPE(y: np.ndarray, x: np.ndarray) -> float:
+    """
+    Symmetric Mean Absolute Percentage Error (SMAPE): how far, on average,
+    appraised values are from their sale prices, counting an appraisal at
+    twice the price and one at half the price as the same error.
+
+    Each sale's error is the difference between its appraised value and its
+    sale price as a percentage of their average, so it runs from 0 to 200.
+    It is not a measure of the IAAO Standard on Ratio Studies (2026), whose
+    measures of accuracy are the MAPE and MdAPE (Section 8.1.3); it is common
+    in testing valuation models.
+
+    .. versionadded:: 0.3.1
+
+    Parameters
+    ----------
+    y : array-like
+        Sale prices (numpy array, list, or pandas Series).
+    x : array-like
+        Appraised / model-predicted values, in the same order as ``y``.
+
+    Returns
+    -------
+    float
+        The SMAPE, as a percentage from 0 to 200 (e.g. 8.5 means 8.5%).
+
+    Raises
+    ------
+    ValueError
+        If the inputs differ in length, are empty, or are not numbers.
+
+    Warns
+    -----
+    DataQualityWarning
+        If sales are left out or appraised values look unusual (see "Data
+        checks" in the module documentation). An appraised value of 0 or less
+        is kept, as the largest possible error, 200%.
+
+    See Also
+    --------
+    MAPE : the error as a percentage of the sale price.
+    MdAPE : the typical error, least affected by a few very wrong values.
+    COD : uniformity, measured around the median ratio instead of the sale
+        price.
+
+    Notes
+    -----
+    Formula. The Standard has no SMAPE; this is its usual definition::
+
+        error of a sale = 100 * |appraised value - sale price|
+                              / ((|sale price| + |appraised value|) / 2)
+        SMAPE           = mean(error)
+
+    For a positive appraised value the error depends on the sale ratio
+    alone (r = x / y): 200 * |r - 1| / (1 + r), which is exactly
+    200 * tanh(|ln r| / 2).
+
+    **Symmetric in ratios.** A ratio of 2.0 and a ratio of 0.5 both score
+    66.67. The MAPE scores them 100 and 50: it counts over-appraisal by a
+    factor more heavily than under-appraisal by the same factor. Over- and
+    under-assessment shift the tax burden equally, which is the argument
+    for SMAPE's symmetry.
+
+    **Not symmetric in dollars.** $10 over on a $100 sale scores 9.52; $10
+    under scores 10.53. This is the main criticism of SMAPE in the
+    literature: the same fact, seen in dollars instead of ratios.
+
+    **Bounded.** No sale can score more than 200, so one wild value moves
+    the SMAPE far less than the MAPE (which has no upper limit), though
+    more than the MdAPE. Among 99 sales appraised within 5% of their price,
+    one appraised at 20 times its price moves the SMAPE from 2.73 to 4.51,
+    and the MAPE from 2.73 to 21.70.
+
+    **Either argument order.** For positive values the formula doesn't
+    change when the sale prices and appraised values swap places (the MAPE
+    does).
+
+    **Level and uniformity together.** Like the MAPE, and unlike the COD,
+    the SMAPE is centered on a ratio of 1.00, not on the median ratio: a
+    roll valued uniformly 10% low has a COD of 0 but a SMAPE of 10.53. On
+    tightly clustered ratios with a median near 1.00, the SMAPE, MAPE and
+    COD are nearly the same number. For the Standard's 54 example sales
+    (Table 10.1), the SMAPE is 26.69% (MAPE 23.63%).
+
+    **Other definitions.** Some software divides by |y| + |x| without
+    halving it, which gives half this value (0 to 100). Compare like with
+    like.
+
+    Examples
+    --------
+    >>> from pyRealEstate import RealEstateMetrics as rem
+    >>> rem.SMAPE(sales["Sale_Price"], sales["Appraised_Value"])
+    >>> rem.SMAPE([100_000, 100_000], [200_000, 50_000])  # twice and half the price: 66.67
+    """
+    y, x = _sales_pairs(y, x)
+    sale_price, appraised_value = y.astype(float), x.astype(float)
+    # Each sale's error relative to the average of its price and its value. The |x| keeps an appraised value of
+    # 0 or less (kept by the data checks) at an error of exactly 2, the largest possible.
+    errors = np.abs(appraised_value - sale_price) / ((np.abs(sale_price) + np.abs(appraised_value)) / 2)
+    return float(100 * np.mean(errors))
 
 
 def Coefficient_of_Concentration(y: np.ndarray, x: np.ndarray, within: float = 15.0) -> float:
@@ -3213,14 +3456,15 @@ def _check_fraction(value: float, name: str, example: str) -> None:
 #
 # Source: IAAO Standard on Ratio Studies (2026), Table 10.2 ("Demonstration
 # Ratio Study Report"), Section 10.1.2 (what a report shows) and Section 8.1.3
-# (the MAPE, MdAPE and coefficient of concentration).
+# (the MAPE, MdAPE and coefficient of concentration). The SMAPE, PE10 and PE20
+# are from AVM testing, not the Standard.
 # ---------------------------------------------------------------------------
 
 _NOT_CALCULATED = "not calculated"
 _PRB_LABEL = "PRB (t-value)"
 _SUMMARY_SOURCE = (
     "IAAO Standard on Ratio Studies (2026): Table 10.2's statistics; the MAPE, MdAPE and coefficient of "
-    "concentration, Section 8.1.3. PE10 and PE20 are from AVM testing, not the Standard."
+    "concentration, Section 8.1.3. The SMAPE, PE10 and PE20 are from AVM testing, not the Standard."
 )
 _TRIMMED_NOTE = "Trimmed and untrimmed statistics are not directly comparable (Appendix C.6)."
 
@@ -3287,12 +3531,16 @@ class RatioStudySummary:
     mape, mdape : float
         The mean and median absolute percentage errors against the sale
         prices, in percent (Section 8.1.3).
+    smape : float
+        The symmetric mean absolute percentage error, in percent from 0 to
+        200: each error relative to the average of the sale price and the
+        appraised value (AVM practice; added in 0.3.1).
     pe10, pe20 : float
         The percentages of sales appraised within +-10% and +-20% of their
         sale prices (AVM practice).
     vei, vei_lower, vei_upper : float
-        The VEI and its confidence interval, in percent (Appendix E); NaN
-        with fewer than 20 sales.
+        The VEI and its confidence interval, in percent (Appendix E), by
+        ``ranking_method``; NaN with fewer than 20 sales.
     vei_conclusion : str
         ``VEI_Conclusion``'s verdict.
     prb, prb_t_value, prb_lower, prb_upper : float or None
@@ -3308,6 +3556,10 @@ class RatioStudySummary:
         (0.05), p-value and conclusion.
     confidence_level : float
         The two-tailed confidence level of the intervals.
+    ranking_method : str
+        How the VEI's value groups were formed, 'R7' or 'R6' (Appendix E.5);
+        the table names it on the VEI's row, "VEI (R7 ranking)" (added in
+        0.3.1).
     trim_method, trim_lower, trim_upper : str, float, float
         Only in a trimmed summary (``Ratio_Study_Summary_Trimmed`` and
         ``Ratio_Study_Summary_Trimmed_FDOR``; None otherwise): how the
@@ -3327,7 +3579,7 @@ class RatioStudySummary:
     >>> summary                    # in a notebook: the table
     >>> print(summary)             # anywhere: the table as text
     >>> summary.cod, summary.cod_lower, summary.pe10
-    >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
+    >>> summary.to_frame().to_csv("ratio_study.csv", index=False)  # for Excel, install openpyxl and use to_excel
     """
 
     n_sales: int
@@ -3353,6 +3605,7 @@ class RatioStudySummary:
     coefficient_of_concentration: float
     mape: float
     mdape: float
+    smape: float
     pe10: float
     pe20: float
     vei: float
@@ -3370,6 +3623,7 @@ class RatioStudySummary:
     normality_p_value: float
     normality_conclusion: str
     confidence_level: float
+    ranking_method: str
     # Only in the trimmed summaries (Ratio_Study_Summary_Trimmed and _Trimmed_FDOR); None in Ratio_Study_Summary's
     trim_method: Optional[str] = None
     trim_lower: Optional[float] = None
@@ -3504,7 +3758,7 @@ class RatioStudySummary:
         Examples
         --------
         >>> summary = rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"])
-        >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
+        >>> summary.to_frame().to_csv("ratio_study.csv", index=False)  # for Excel, install openpyxl and use to_excel
         """
         records = []
         for row in _summary_rows(self):
@@ -3648,11 +3902,14 @@ def _summary_rows(summary: RatioStudySummary) -> List[_SummaryRow]:
 
     add("Accuracy", "MAPE", r.mape, _number_text(r.mape, 2, "%"))
     add("Accuracy", "MdAPE", r.mdape, _number_text(r.mdape, 2, "%"))
+    add("Accuracy", "SMAPE", r.smape, _number_text(r.smape, 2, "%"))
     add("Accuracy", "PE10 (within ±10% of the sale price)", r.pe10, _number_text(r.pe10, 1, "%"))
     add("Accuracy", "PE20 (within ±20% of the sale price)", r.pe20, _number_text(r.pe20, 1, "%"))
 
-    add("Vertical equity", "VEI", r.vei, _number_text(r.vei, 2, "%"), r.vei_lower, r.vei_upper,
-        _range_text(r.vei_lower, r.vei_upper, 2, "%"), r.vei_conclusion)
+    # The VEI's row names its ranking method: R6 and R7 give different VEIs (Appendix E.5). Only the label: code
+    # reads the value as summary.vei.
+    add("Vertical equity", f"VEI ({r.ranking_method} ranking)", r.vei, _number_text(r.vei, 2, "%"), r.vei_lower,
+        r.vei_upper, _range_text(r.vei_lower, r.vei_upper, 2, "%"), r.vei_conclusion)
     prb_text = _number_text(r.prb, 4)
     if not _is_missing(r.prb_t_value):
         prb_text += f" ({r.prb_t_value:.3f})"
@@ -3672,6 +3929,8 @@ def Ratio_Study_Summary(
     x: np.ndarray,
     property_type: Union[str, Tuple[float, float], None] = "none",
     confidence_level: float = 0.90,
+    *,
+    ranking_method: str = "R7",
 ) -> RatioStudySummary:
     """
     Ratio study summary: every statistic of a ratio study, in one table.
@@ -3682,8 +3941,9 @@ def Ratio_Study_Summary(
     valuation (the median, mean and weighted mean ratios) and the COD, each
     with its confidence interval; the VEI, PRB and PRD; and whether the
     ratios are normally distributed. It adds the measures of Section 8.1.3
-    (the coefficient of concentration, MAPE and MdAPE) and PE10 / PE20. With
-    a ``property_type``, the COD is also tested against the Standard's range
+    (the coefficient of concentration, MAPE and MdAPE), and the SMAPE, PE10
+    and PE20 from the testing of valuation models. With a
+    ``property_type``, the COD is also tested against the Standard's range
     (``COD_Conclusion``).
 
     It returns a ``RatioStudySummary``, which shows itself as a table: in a
@@ -3697,6 +3957,13 @@ def Ratio_Study_Summary(
        under the same names in lower case (``'COD_Lower'`` is
        ``summary.cod_lower``; ``'Weighted_Mean'`` is
        ``summary.weighted_mean_ratio``).
+
+    .. versionchanged:: 0.3.1
+       The SMAPE (``summary.smape``), after the MdAPE in the table and in
+       ``to_frame()``: the rows after it move down by one. The
+       ``ranking_method`` option for the VEI; the VEI's row names it in the
+       table, ``print()`` and ``to_frame()`` ("VEI (R7 ranking)", which was
+       "VEI").
 
     Parameters
     ----------
@@ -3758,6 +4025,12 @@ def Ratio_Study_Summary(
     confidence_level : float, default 0.90
         The two-tailed confidence level of every interval, between 0 and 1.
         The Standard uses 90% (Section 11.1.2, Table 10.2).
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales when they don't divide
+        evenly (Appendix E.5), as in ``VEI``. R7 is used in the Standard's
+        worked example and is the default in Python (numpy), R and Excel; R6
+        is the default in SPSS and NCSS. Upper or lower case is fine. It
+        changes only the VEI, whose row names it ("VEI (R6 ranking)").
 
     Returns
     -------
@@ -3773,9 +4046,9 @@ def Ratio_Study_Summary(
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if
         ``property_type`` is not an accepted name or a range of two numbers
-        with 0 <= low < high; or if ``confidence_level`` is not between 0 and
-        1. The options are checked first, so nothing is calculated when one
-        is wrong.
+        with 0 <= low < high; if ``confidence_level`` is not between 0 and 1;
+        or if ``ranking_method`` is not "R6" or "R7". The options are checked
+        first, so nothing is calculated when one is wrong.
 
     Warns
     -----
@@ -3789,8 +4062,8 @@ def Ratio_Study_Summary(
     See Also
     --------
     Median_Ratio, Mean_Ratio, Weighted_Mean_Ratio, COD, PRD, PRB, VEI,
-    Normality_Test, MAPE, MdAPE, Coefficient_of_Concentration, PE : each
-        statistic on its own, with its formula and options.
+    Normality_Test, MAPE, MdAPE, SMAPE, Coefficient_of_Concentration, PE :
+        each statistic on its own, with its formula and options.
     COD_Conclusion : the COD's verdict, with the Appendix D.8 tolerance test
         as another method.
     Ratio_Study_Summary_Trimmed, Ratio_Study_Summary_Trimmed_FDOR : the same
@@ -3805,26 +4078,30 @@ def Ratio_Study_Summary(
 
     **Rounding.** The table rounds as Table 10.2 does: ratios to 4 decimals,
     the COD to 2 (its interval to 3), the VEI to 2, the PRB to 4 and its
-    t-value to 3, the PRD to 3, dollars to whole dollars; the MAPE and MdAPE
-    to 2 decimals, the percentages of sales to 1. For the Standard's 54
-    example sales (Table 10.1) it shows every value of Table 10.2 except
-    two, which differ by one unit in the last digit because the Standard
-    rounded differently: the average sale price, $537,418.52, shows as
-    $537,419 (Table 10.2: $537,418), and the PRB's lower limit, 0.086457, as
-    0.0865 (Table 10.2: 0.0864, from a t-value rounded to 3 decimals).
+    t-value to 3, the PRD to 3, dollars to whole dollars; the MAPE, MdAPE
+    and SMAPE to 2 decimals, the percentages of sales to 1. For the
+    Standard's 54 example sales (Table 10.1) it shows every value of Table
+    10.2 except two, which differ by one unit in the last digit because the
+    Standard rounded differently: the average sale price, $537,418.52, shows
+    as $537,419 (Table 10.2: $537,418), and the PRB's lower limit, 0.086457,
+    as 0.0865 (Table 10.2: 0.0864, from a t-value rounded to 3 decimals).
 
     **The results:**
 
     * **COD**, with a ``property_type``: 'FAIL' when its confidence interval
-      lies entirely above the range's maximum (``COD_Conclusion``'s default
-      test, one-sided at (1 + ``confidence_level``) / 2, which is the
-      interval shown), otherwise 'PASS', with where the COD lies: within the
-      range, above it (but not significantly), or below it, which the
+      lies entirely above the range's maximum (``COD_Conclusion``'s interval
+      test at the same ``confidence_level``, on the interval shown),
+      otherwise 'PASS', with where the COD lies: within the range, above it
+      (but not significantly), or below it, which the
       Standard says "should be treated as a diagnostic warning", for example
       of sales chasing (Section 11.2.5). The Standard's ranges "are provided
       for guidance only and may not represent jurisdictional requirements"
       (Section 11.2).
-    * **VEI**: ``VEI_Conclusion``'s verdict (Appendix E.7).
+    * **VEI**: ``VEI_Conclusion``'s verdict (Appendix E.7), with the
+      ``ranking_method`` chosen. For the Standard's 54 example sales, R7
+      gives 48.53% (Table 10.2) and R6 51.43% (Appendix E.6); with 50 sales
+      or fewer, or a number of sales that divides evenly into the groups,
+      the two give the same VEI.
     * **PRB**: 'FAIL' when its whole confidence interval lies outside
       +-0.05 (``PRB_Conclusion``), otherwise 'PASS'.
     * **PRD**: outside 0.98 to 1.03 is noted as abnormally low or high
@@ -3840,11 +4117,11 @@ def Ratio_Study_Summary(
       (Section 11.1), is measured against the legally required level, which
       the summary cannot know. Compare the intervals with your legal level.
 
-    **Accuracy.** The MAPE, MdAPE, PE10 and PE20 measure each appraised value
-    against its sale price, so they combine the level and the uniformity:
-    at a median ratio of 0.87, even perfectly uniform appraisals have a MAPE
-    of 13%. The coefficient of concentration and the COD measure uniformity
-    around the median.
+    **Accuracy.** The MAPE, MdAPE, SMAPE, PE10 and PE20 measure each
+    appraised value against its sale price, so they combine the level and
+    the uniformity: at a median ratio of 0.87, even perfectly uniform
+    appraisals have a MAPE of 13%. The coefficient of concentration and the
+    COD measure uniformity around the median.
 
     Examples
     --------
@@ -3854,17 +4131,20 @@ def Ratio_Study_Summary(
     >>> summary                   # in a notebook: the table
     >>> print(summary)            # anywhere: the table as text
     >>> summary.cod, summary.cod_conclusion, summary.mape, summary.pe10
-    >>> summary.to_frame().to_excel("ratio_study.xlsx", index=False)
+    >>> summary.to_frame().to_csv("ratio_study.csv", index=False)  # for Excel, install openpyxl and use to_excel
     >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
     ...                        property_type=(5.0, 12.0))   # a local COD standard
+    >>> rem.Ratio_Study_Summary(sales["Sale_Price"], sales["Appraised_Value"],
+    ...                        ranking_method="R6")         # the VEI as SPSS groups the sales
     """
     cod_standard = _cod_standard(property_type)  # the options are checked first: nothing is calculated if one is wrong
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
-    return _ratio_study_summary(y, x, cod_standard, confidence_level)
+    ranking_method = _check_ranking_method(ranking_method)
+    return _ratio_study_summary(y, x, cod_standard, confidence_level, ranking_method)
 
 
 def _ratio_study_summary(
-    y: Any, x: Any, cod_standard: Optional[_CodStandard], confidence_level: float
+    y: Any, x: Any, cod_standard: Optional[_CodStandard], confidence_level: float, ranking_method: str
 ) -> RatioStudySummary:
     """``Ratio_Study_Summary``'s calculation, once its options are checked (the trimmed summaries use it too)."""
     # Calculate each statistic once. Each checks the data itself, so collect their data-quality
@@ -3883,11 +4163,11 @@ def _ratio_study_summary(
         weighted_mean_lower, weighted_mean_upper = _weighted_mean_interval(y, x, confidence_level)
         cod_lower, cod_upper = _cod_interval(y, x, confidence_level)
         concentration = Coefficient_of_Concentration(y, x)
-        mape, mdape = MAPE(y, x), MdAPE(y, x)
+        mape, mdape, smape = MAPE(y, x), MdAPE(y, x), SMAPE(y, x)
         pe10, pe20 = PE(y, x), PE(y, x, within=20)
         prd = PRD(y, x)
         regression = _prb_regression(sale_price, appraised_value)  # as PRB fits it, once for all its values
-        vei = VEI(y, x, confidence_level=confidence_level)
+        vei = VEI(y, x, confidence_level=confidence_level, ranking_method=ranking_method)
         normality = Normality_Test(y, x)  # its defaults: Shapiro-Wilk at 0.05
     _reissue_once(caught)
 
@@ -3917,12 +4197,13 @@ def _ratio_study_summary(
         cod=float(cod),
         cod_lower=float(cod_lower),
         cod_upper=float(cod_upper),
-        # The interval test at (1 + level) / 2 one-sided, whose lower limit is the interval's (as COD_Conclusion)
+        # COD_Conclusion's interval test at the summary's level, on the interval calculated above
         cod_conclusion=None if cod_standard is None else _cod_verdict(cod_lower, cod_standard.high),
         cod_standard=cod_standard,
         coefficient_of_concentration=concentration,
         mape=mape,
         mdape=mdape,
+        smape=smape,
         pe10=pe10,
         pe20=pe20,
         vei=float(vei.vei),
@@ -3940,6 +4221,7 @@ def _ratio_study_summary(
         normality_p_value=float(normality.p_value),
         normality_conclusion=normality.conclusion,
         confidence_level=confidence_level,
+        ranking_method=ranking_method,
     )
 
 
@@ -4380,10 +4662,12 @@ def _trimmed_summary(
     property_type: Union[str, Tuple[float, float], None],
     confidence_level: float,
     trim: Callable[[Any, Any], OutlierTrimResult],
+    ranking_method: str,
 ) -> RatioStudySummary:
     """The ratio study summary of the sales ``trim`` keeps, with the trimming stated (Appendix C.4, C.6)."""
     cod_standard = _cod_standard(property_type)  # the options are checked first: nothing is calculated if one is wrong
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+    ranking_method = _check_ranking_method(ranking_method)
 
     # Trim, then summarize the kept sales; collect every data-quality warning of both and report each problem once.
     with warnings.catch_warnings(record=True) as caught:
@@ -4392,7 +4676,7 @@ def _trimmed_summary(
         summary = None
         if trimming.n_kept:
             summary = _ratio_study_summary(trimming.sale_price, trimming.appraised_value, cod_standard,
-                                           confidence_level)
+                                           confidence_level, ranking_method)
     _reissue_once(caught)
     if summary is None:
         raise ValueError(
@@ -4419,6 +4703,8 @@ def Ratio_Study_Summary_Trimmed(
     confidence_level: float = 0.90,
     iqr_multiplier: float = 1.5,
     log_ratios: bool = False,
+    *,
+    ranking_method: str = "R7",
 ) -> RatioStudySummary:
     """
     Ratio study summary after trimming outliers with the Standard's IQR method.
@@ -4432,6 +4718,10 @@ def Ratio_Study_Summary_Trimmed(
     untrimmed studies can be set side by side.
 
     .. versionadded:: 0.3.0
+
+    .. versionchanged:: 0.3.1
+       The SMAPE row and the ``ranking_method`` option, as in
+       ``Ratio_Study_Summary``.
 
     Parameters
     ----------
@@ -4452,6 +4742,9 @@ def Ratio_Study_Summary_Trimmed(
     log_ratios : bool, default False
         Find the outliers among the logarithms of the ratios (Appendix C.1).
         See ``Trim_Outliers``.
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales (Appendix E.5), as in
+        ``Ratio_Study_Summary``.
 
     Returns
     -------
@@ -4488,7 +4781,8 @@ def Ratio_Study_Summary_Trimmed(
     (``Trim_Outliers(y, x).sale_price`` and ``.appraised_value``), the VEI
     included: the Standard says to "remove any valid outliers" before a
     vertical equity analysis (Appendix E.8). Its arguments come in
-    ``Ratio_Study_Summary``'s order, then the trimming options.
+    ``Ratio_Study_Summary``'s order, then the trimming options;
+    ``ranking_method`` is keyword-only in all three summaries.
 
     Statistics of trimmed sales "are not directly comparable to statistics
     from untrimmed distributions without considering the effects of
@@ -4511,6 +4805,7 @@ def Ratio_Study_Summary_Trimmed(
     return _trimmed_summary(
         y, x, property_type, confidence_level,
         lambda y, x: Trim_Outliers(y, x, iqr_multiplier=iqr_multiplier, log_ratios=log_ratios),
+        ranking_method=ranking_method,
     )
 
 
@@ -4520,6 +4815,8 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     property_type: Union[str, Tuple[float, float], None] = "none",
     confidence_level: float = 0.90,
     ratio_limits: Tuple[float, float] = _FDOR_RATIO_LIMITS,
+    *,
+    ranking_method: str = "R7",
 ) -> RatioStudySummary:
     """
     Ratio study summary after trimming with the Florida DOR's ratio limits.
@@ -4532,6 +4829,10 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     Ratio Studies (2026) asks.
 
     .. versionadded:: 0.3.0
+
+    .. versionchanged:: 0.3.1
+       The SMAPE row and the ``ranking_method`` option, as in
+       ``Ratio_Study_Summary``.
 
     Parameters
     ----------
@@ -4547,6 +4848,9 @@ def Ratio_Study_Summary_Trimmed_FDOR(
         ``Ratio_Study_Summary``.
     ratio_limits : (float, float), default (0.30, 1.70)
         The lowest and highest sale ratio kept, as a tuple or list.
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales (Appendix E.5), as in
+        ``Ratio_Study_Summary``.
 
     Returns
     -------
@@ -4592,6 +4896,7 @@ def Ratio_Study_Summary_Trimmed_FDOR(
     return _trimmed_summary(
         y, x, property_type, confidence_level,
         lambda y, x: Trim_Outliers_FDOR(y, x, ratio_limits=ratio_limits),
+        ranking_method=ranking_method,
     )
 
 
@@ -4614,6 +4919,7 @@ _STABILITY_METRICS = (
     ("Coefficient of concentration (±15%)", "{:.1f}%", True),
     ("MAPE", "{:.2f}%", True),
     ("MdAPE", "{:.2f}%", True),
+    ("SMAPE", "{:.2f}%", True),
     ("PE10", "{:.1f}%", True),
     ("PE20", "{:.1f}%", True),
     ("PRD", "{:.3f}", True),
@@ -4624,8 +4930,11 @@ _STABILITY_METRICS = (
 )
 
 
-def _stability_calculations() -> dict:
-    """Each metric's own function (looked up when called: VEI is defined further down the module)."""
+def _stability_calculations(ranking_method: str) -> dict:
+    """
+    Each metric's own function (looked up when called: VEI is defined further
+    down the module), the VEI with the caller's ranking method.
+    """
     return {
         "Median ratio": Median_Ratio,
         "Mean ratio": Mean_Ratio,
@@ -4634,11 +4943,12 @@ def _stability_calculations() -> dict:
         "Coefficient of concentration (±15%)": Coefficient_of_Concentration,
         "MAPE": MAPE,
         "MdAPE": MdAPE,
+        "SMAPE": SMAPE,
         "PE10": PE,
         "PE20": lambda y, x: PE(y, x, within=20),
         "PRD": PRD,
         "PRB": PRB,
-        "VEI": lambda y, x: VEI(y, x).vei,
+        "VEI": lambda y, x: VEI(y, x, ranking_method=ranking_method).vei,
         "RMSE": RMSE,
         "R-squared": R_Squared,
     }
@@ -4653,7 +4963,8 @@ class MetricStabilityResult:
     a table with a coloured circle and a word for each metric's stability;
     ``print(result)`` shows the same table as text (the words only). The
     metrics are those of the IAAO Standard on Ratio Studies (2026), Table
-    10.2 and Section 8.1.3, plus PE10 / PE20, RMSE and R-squared.
+    10.2 and Section 8.1.3, plus the SMAPE, PE10 / PE20, RMSE and
+    R-squared.
 
     .. versionadded:: 0.3.0
 
@@ -4686,6 +4997,11 @@ class MetricStabilityResult:
     stratified : bool
     n_strata : int or None
         The number of groups the folds were stratified by.
+    ranking_method : str
+        How the VEI's value groups were formed, 'R7' or 'R6' (Appendix E.5;
+        added in 0.3.1). The table, ``print()`` and ``to_frame()`` name it on
+        the VEI's row ("VEI (R7 ranking)"); ``values``, ``range_percent``,
+        ``range_absolute`` and ``stability`` keep the key "VEI".
 
     Examples
     --------
@@ -4709,6 +5025,7 @@ class MetricStabilityResult:
     random_state: Optional[int]
     stratified: bool
     n_strata: Optional[int]
+    ranking_method: str
 
     def __repr__(self) -> str:
         unstable = [name for name, band in self.stability.items() if band in _STABILITY_BANDS[2:]]
@@ -4741,6 +5058,10 @@ class MetricStabilityResult:
             "more than the whole study's: ranges roughly halve each time the sales per fold quadruple."
         )
 
+    def _label(self, name: str) -> str:
+        """A metric's label where people read it: the VEI names its ranking method (the key stays "VEI")."""
+        return f"VEI ({self.ranking_method} ranking)" if name == "VEI" else name
+
     def _rows(self, symbols: bool) -> List[List[str]]:
         """The table's cells: the metric, its values, its range and its stability."""
         rows = []
@@ -4754,7 +5075,8 @@ class MetricStabilityResult:
             else:
                 range_text = _NOT_CALCULATED
             band = self.stability[name]
-            rows.append([name, *cells, range_text, f"{_STABILITY_SYMBOLS[band]} {band}" if symbols else band])
+            rows.append([self._label(name), *cells, range_text,
+                         f"{_STABILITY_SYMBOLS[band]} {band}" if symbols else band])
         return rows
 
     def __str__(self) -> str:
@@ -4826,18 +5148,20 @@ class MetricStabilityResult:
         -------
         pandas.DataFrame
             The columns of ``values`` (``All sales``, ``Fold 1``, ...), then
-            ``Range_Percent``, ``Range_Absolute`` and ``Stability``.
+            ``Range_Percent``, ``Range_Absolute`` and ``Stability``; one row
+            per metric, labelled as in the table (the VEI's row names its
+            ranking method, "VEI (R7 ranking)").
 
         Examples
         --------
         >>> result = rem.Metric_Stability_Check(sales["Sale_Price"], sales["Model_Value"])
-        >>> result.to_frame().to_excel("stability.xlsx")
+        >>> result.to_frame().to_csv("stability.csv")  # for Excel, install openpyxl and use to_excel
         """
         frame = self.values.copy()
         frame["Range_Percent"] = self.range_percent
         frame["Range_Absolute"] = self.range_absolute
         frame["Stability"] = self.stability
-        return frame
+        return frame.rename(index=self._label)
 
 
 def _number_cell(value_format: str, value: float) -> str:
@@ -4914,6 +5238,8 @@ def Metric_Stability_Check(
     cutoffs: Tuple[float, float, float] = (5.0, 15.0, 35.0),
     random_state: Optional[int] = 0,
     stratify: Any = None,
+    *,
+    ranking_method: str = "R7",
 ) -> MetricStabilityResult:
     """
     How much does each metric move across random folds of the sales?
@@ -4929,6 +5255,12 @@ def Metric_Stability_Check(
     Ratio Studies (2026) hold steady.
 
     .. versionadded:: 0.3.0
+
+    .. versionchanged:: 0.3.1
+       The SMAPE, after the MdAPE: the rows after it move down by one. The
+       ``ranking_method`` option for the VEI; the VEI's row names it in the
+       table, ``print()`` and ``to_frame()`` ("VEI (R7 ranking)", which was
+       "VEI").
 
     Parameters
     ----------
@@ -4951,6 +5283,12 @@ def Metric_Stability_Check(
         the neighborhood or value class), to stratify the folds: each fold
         gets an even share of every group. A missing label is a group of its
         own, so stratifying never changes which sales are used.
+    ranking_method : {"R7", "R6"}, default "R7"
+        Keyword only. How the VEI groups the sales (Appendix E.5), as in
+        ``VEI``: R7 is the Standard's worked example and the default in Python
+        (numpy), R and Excel; R6 the default in SPSS and NCSS. Use the method
+        of the VEI you report, so its stability is that VEI's. Upper or lower
+        case is fine. On folds of 50 sales or fewer the two give the same VEI.
 
     Returns
     -------
@@ -4964,8 +5302,9 @@ def Metric_Stability_Check(
     ------
     ValueError
         If the inputs differ in length, are empty, or are not numbers; if an
-        option is wrong; if ``stratify`` has another length; or if there are
-        fewer usable sales than folds. The options are checked first.
+        option is wrong (``ranking_method`` not "R6" or "R7" included); if
+        ``stratify`` has another length; or if there are fewer usable sales
+        than folds. The options are checked first.
 
     Warns
     -----
@@ -4983,11 +5322,12 @@ def Metric_Stability_Check(
     Notes
     -----
     The metrics, in this order: the median, mean and weighted mean ratios,
-    the COD, the coefficient of concentration (±15%), the MAPE, MdAPE, PE10
-    and PE20, the PRD, PRB and VEI, the RMSE and R-squared. Each is
-    calculated by its own function. The PRB and VEI cross 0, so their range
-    is absolute and they are not rated; neither is any metric with a fold
-    value at or below 0 (R-squared can be negative) or not calculated.
+    the COD, the coefficient of concentration (±15%), the MAPE, MdAPE,
+    SMAPE, PE10 and PE20, the PRD, PRB and VEI (by ``ranking_method``), the
+    RMSE and R-squared. Each is calculated by its own function. The PRB and
+    VEI cross 0, so their range is absolute and they are not rated; neither
+    is any metric with a fold value at or below 0 (R-squared can be
+    negative) or not calculated.
 
     **Folds vary more than the whole study.** Each fold holds only
     1 / ``n_folds`` of the sales, so its metrics carry more sampling noise:
@@ -5028,10 +5368,13 @@ def Metric_Stability_Check(
     >>> print(result)
     >>> rem.Metric_Stability_Check(sales["Sale_Price"], sales["Model_Value"],
     ...                            n_folds=10, stratify=sales["Neighborhood"])
+    >>> rem.Metric_Stability_Check(sales["Sale_Price"], sales["Model_Value"],
+    ...                            ranking_method="R6")   # the VEI as SPSS groups the sales
     """
     _check_n_folds(n_folds)
     cutoffs = _check_cutoffs(cutoffs)
     _check_random_state(random_state)
+    ranking_method = _check_ranking_method(ranking_method)
     labels = None if stratify is None else _group_labels(y, stratify)  # its length is checked before the data
 
     sale_price, appraised_value, rows, kept = _sales_pairs(y, x, return_rows=True)
@@ -5049,7 +5392,7 @@ def Metric_Stability_Check(
 
     # Every metric on all the sales and on each fold. The data checks above reported each problem once; the
     # metrics' own checks of the same sales would repeat them, fold after fold.
-    calculations = _stability_calculations()
+    calculations = _stability_calculations(ranking_method)
     columns = ["All sales", *(f"Fold {k}" for k in range(1, n_folds + 1))]
     samples = [(sale_price, appraised_value)] + [
         (sale_price[fold == k], appraised_value[fold == k]) for k in range(1, n_folds + 1)
@@ -5095,6 +5438,7 @@ def Metric_Stability_Check(
         random_state=random_state,
         stratified=strata is not None,
         n_strata=None if strata is None else len(_group_order(strata)),
+        ranking_method=ranking_method,
     )
 
 
@@ -5106,7 +5450,7 @@ def Metric_Stability_Check(
 # value"), Appendix E.4 (the VEI's value groups) and Appendix F (Table F.1.1).
 # ---------------------------------------------------------------------------
 
-_KW_SMALL_GROUP = 5  # groups with fewer sales get a warning (user decision, 2026-10-26)
+_KW_SMALL_GROUP = 5  # groups with fewer sales get a warning (our choice)
 
 # The conclusions returned by Kruskal_Wallis
 _KW_SIGNIFICANT = "Significant difference between groups"
@@ -5497,8 +5841,8 @@ def Kruskal_Wallis(
 # Whitney 1947), with the exact p-value for small samples.
 # ---------------------------------------------------------------------------
 
-_MW_EXACT_MAXIMUM_SALES = 50  # exact p-value up to 50 sales (user decision, 2026-11-01); see _mann_whitney_exact_p_value
-_MW_SMALL_GROUP = 5  # groups with fewer sales get a warning, as in Kruskal_Wallis (user decision, 2026-11-01)
+_MW_EXACT_MAXIMUM_SALES = 50  # exact p-value up to 50 sales (our choice); see _mann_whitney_exact_p_value
+_MW_SMALL_GROUP = 5  # groups with fewer sales get a warning, as in Kruskal_Wallis (our choice)
 
 # How the p-value was calculated (MannWhitneyResult.p_value_method)
 _MW_EXACT = "exact"
@@ -6915,6 +7259,16 @@ def _vei_scenario_text(scenario: int, vei: float) -> str:
 def _check_vei_options(confidence_level: float, ranking_method: str) -> str:
     """Check the VEI's options and return the ranking method as 'R6' or 'R7'."""
     _check_fraction(confidence_level, "confidence_level", "for example 0.90 for 90%")
+    return _check_ranking_method(ranking_method)
+
+
+def _check_ranking_method(ranking_method: Any) -> str:
+    """
+    The VEI's ranking method as 'R6' or 'R7' (any capitalization); anything
+    else raises a ValueError. Shared by ``VEI`` and every function that
+    calculates a VEI, so they accept and refuse the same values, with the
+    same message.
+    """
     method = ranking_method.strip().upper() if isinstance(ranking_method, str) else None
     if method not in ("R6", "R7"):
         raise ValueError(
@@ -6980,7 +7334,7 @@ def _vei_group_numbers(n_sales: int, ranking_method: str) -> np.ndarray:
         R6:  (i * (n + 1)) // k
     """
     n_groups = _vei_number_of_groups(n_sales)
-    group = np.arange(1, n_groups + 1, dtype=np.int64)  # int64 on every platform (F-122)
+    group = np.arange(1, n_groups + 1, dtype=np.int64)  # int64, not numpy's default (int32 on Windows with numpy < 2)
     if ranking_method == "R7":
         group_ends = group * (n_sales - 1) // n_groups + 1
     else:

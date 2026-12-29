@@ -30,8 +30,8 @@ function's documentation names the section it follows.
 - **Confidence intervals** for the median, mean and weighted mean ratios and the COD (Appendix D), and a PASS / FAIL
   test of the COD against the Standard's range for your property type (Tables 11.1 and 11.2).
 - **Vertical equity:** the 2026 Vertical Equity Indicator (VEI, Appendix E) with its charts, the PRB and the PRD.
-- **Model accuracy:** MAPE, MdAPE, PE10 / PE20, RMSE and R², and a **metric stability check** that shows which of them
-  a few unusual sales are pushing around.
+- **Model accuracy:** MAPE, MdAPE, SMAPE, PE10 / PE20, RMSE and R², and a **metric stability check** that shows
+  which of them a few unusual sales are pushing around.
 - **Sales chasing:** Appendix B's detection techniques, with charts, in their own module.
 - **Outlier trimming:** the Standard's IQR method (Appendix C) and the Florida Department of Revenue's ratio limits,
   with trimmed versions of the summary for side-by-side comparison.
@@ -49,6 +49,13 @@ pip install pyRealEstate
 
 pyRealEstate needs Python 3.10 or newer. It installs numpy, pandas, scipy, statsmodels, scikit-learn, LightGBM and
 matplotlib.
+
+**On Windows,** keep your Python environment in a short folder. Windows limits a file's full path to 260 characters
+unless long paths are turned on, and some of statsmodels' files sit deep inside the environment. So in a very deep
+folder, `PRB`, the ratio study summaries and the polynomial time model fail with a `ModuleNotFoundError` naming a
+statsmodels module. Move the project to a shorter folder (for example `C:\Projects\Appraisal`), or turn on long paths:
+see [Removing the MAX_PATH limitation](https://docs.python.org/3/using/windows.html#removing-the-max-path-limitation)
+in Python's documentation.
 
 ## 🚀 Quick start
 
@@ -86,10 +93,11 @@ Here is the summary of the Standard's own 54 example sales (its Table 10.1), as 
 | **Accuracy** | | | |
 | MAPE | 23.63% | | |
 | MdAPE | 23.96% | | |
+| SMAPE | 26.69% | | |
 | PE10 (within ±10% of the sale price) | 18.5% | | |
 | PE20 (within ±20% of the sale price) | 44.4% | | |
 | **Vertical equity** | | | |
-| VEI | 48.53% | 29.52% to 67.54% | Progressive |
+| VEI (R7 ranking) | 48.53% | 29.52% to 67.54% | Progressive |
 | PRB (t-value) | 0.1871 (3.113) | 0.0865 to 0.2878 | FAIL: CI entirely above 0.05 |
 | PRD | 0.993 | | Within 0.98 to 1.03 |
 | **Distribution** | | | |
@@ -125,7 +133,9 @@ rem.Coefficient_of_Concentration(y, x)                 # share of ratios within 
 ```
 
 The Standard asks for confidence intervals before concluding that a statistic is out of compliance, so the verdicts
-here are built on them, not on the point estimates alone.
+here are built on them, not on the point estimates alone. Every `confidence_level` in pyRealEstate is two-tailed:
+0.90, the default, is the Standard's 90% interval ("90 percent (two-tailed) or 95 percent (one-tailed)", Section
+11.1.2), in the COD test too.
 
 ### Vertical equity: are low- and high-value properties treated alike?
 
@@ -133,9 +143,13 @@ here are built on them, not on the point estimates alone.
 vei = rem.VEI(y, x)                     # the 2026 Vertical Equity Indicator (Appendix E)
 print(vei)                              # the VEI, its confidence interval, the verdict and the value groups
 vei.plot()                              # the chart below
+rem.VEI(y, x, ranking_method="R6")      # the value groups as SPSS forms them (R7, the default: numpy, R, Excel)
 rem.PRB(y, x), rem.PRB_Conclusion(y, x) # price-related bias and its PASS / FAIL (Section 11.2.6)
 rem.PRD(y, x)                           # price-related differential
 ```
+
+Every function that calculates a VEI takes `ranking_method`, the summaries and the stability check included, and
+their tables name it: "VEI (R6 ranking)".
 
 ![The VEI chart: the VEI and its confidence interval against the acceptable range, and the sale ratios by value group](https://raw.githubusercontent.com/Joshua-Data-Wizard/PyRealEstate/main/docs/images/vei_summary.png)
 
@@ -146,6 +160,7 @@ Standard does not call it significant.*
 
 ```python
 rem.MAPE(y, x), rem.MdAPE(y, x)           # average and typical error, as a % of the sale price
+rem.SMAPE(y, x)                           # symmetric: twice or half the price is the same error
 rem.PE(y, x), rem.PE(y, x, within=20)     # PE10 and PE20: share of values within 10% / 20% of the price
 rem.RMSE(y, x), rem.R_Squared(y, x)       # dollar-based: dominated by the most expensive sales
 
@@ -228,7 +243,26 @@ less, is left out with a `DataQualityWarning` that says how many and which rows;
 kept, with a warning to check it; and inputs that can't work (different lengths, no numbers) raise a clear error.
 Pandas columns are paired by position, so a filtered DataFrame is safe.
 
-## 🆕 What's new in 0.3.0
+## 🆕 What's new in 0.3.x
+
+Each 0.3 release, newest first. Every detail is on the wiki:
+[What's New in 0.3.x](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Whats-New-in-0.3.x).
+
+### 0.3.1
+
+- ⚠️ **The COD test's `confidence_level` is two-tailed**, like every other in pyRealEstate. `COD_Conclusion` and
+  `COD_Cutoff` called without a level give the same results as 0.3.0. A level you pass now means the two-tailed
+  interval's: in 0.3.0, `confidence_level=0.90` ran an 80% test. To repeat a 0.3.0 result, pass the same number as
+  `one_sided_level`. Until 0.4.0, a level given as `confidence_level` brings a notice saying so.
+- **SMAPE**, the symmetric mean absolute percentage error: `SMAPE(y, x)`, and a row after the MdAPE in the summaries
+  and the metric stability check.
+- **R6 or R7 wherever a VEI is calculated:** the summaries and the stability check take `ranking_method`, as `VEI`
+  does, and their tables name it: "VEI (R7 ranking)".
+- **Options added since 0.3.1 are written by name** (keyword-only), so no argument's position ever shifts.
+- A note for Windows users on deep folders (in "Installation"), docstring examples that run on a plain install, and a
+  wiki note on repeated data warnings.
+
+### 0.3.0
 
 0.3.0 is the biggest release yet: the library was reviewed against the 2026 *Standard on Ratio Studies* from top to
 bottom.
@@ -249,7 +283,19 @@ bottom.
 - **Data checks** with clear warnings everywhere, faster imports, new time-trend charts, `MLR_Time_Trend` fixed,
   seaborn no longer needed, and tested minimum versions of every dependency.
 
-## ⬆️ Upgrading from 0.2
+## ⬆️ Upgrading
+
+### From 0.3.0 to 0.3.1
+
+Results are the same as 0.3.0's, except where this table says.
+
+| In 0.3.0 | In 0.3.1 |
+|---|---|
+| `COD_Conclusion` / `COD_Cutoff`: `confidence_level` was one-sided (0.95 by default) | **A changed meaning:** two-tailed (0.90 by default), like every other `confidence_level`. Calls without a level give the same results. To repeat a 0.3.0 result, pass the same number as `one_sided_level` (0.3.0's `confidence_level=0.95` is `one_sided_level=0.95`). |
+| The summaries' and the stability check's `to_frame()` had a row "VEI" | It reads "VEI (R7 ranking)", or R6: look it up by that name. `to_dict()`, the attributes (`summary.vei`) and the stability check's `values` and `stability` still say "vei" / "VEI". |
+| The rows after the MdAPE | Move down one: SMAPE is the new row after the MdAPE, in the summaries and the stability check. Code that reads rows by position shifts. |
+
+### From 0.2 to 0.3
 
 | In 0.2 | In 0.3.0 |
 |---|---|
@@ -266,10 +312,10 @@ bottom.
   Table B.4.1, and the trimming example of Appendix C.
 - **Independent reference implementations:** the formulas written out again, step by step from the Standard, with only
   Python's standard library (most in exact fractions), and compared with the library on thousands of samples.
-- **About 3,700 tests, at both ends of what is supported:** Python 3.10 with every dependency at its oldest supported
+- **About 4,900 tests, at both ends of what is supported:** Python 3.10 with every dependency at its oldest supported
   version, and Python 3.13 with the newest.
-- **Where the Standard is silent, it says so.** When a statistic is not in the Standard (MAPE's formula, PE10, RMSE),
-  or a choice had to be made (the B.3 split-sample test), the documentation says so plainly.
+- **Where the Standard is silent, it says so.** When a statistic is not in the Standard (MAPE's formula, SMAPE, PE10,
+  RMSE), or a choice had to be made (the B.3 split-sample test), the documentation says so plainly.
 
 ## 📚 Documentation
 
@@ -287,7 +333,7 @@ example. Use `help(rem.Ratio_Study_Summary)`, or your editor's hover. The
 - [Time Trending](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Time-Trending)
 - [Pre Processing](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Pre-Processing)
 - [Data Checks](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Data-Checks)
-- [What's New in 0.3.0](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Whats-New-in-0.3.0)
+- [What's New in 0.3.x](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Whats-New-in-0.3.x)
 
 ## 🤝 Contributing
 
