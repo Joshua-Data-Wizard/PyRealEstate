@@ -7,7 +7,8 @@ frame, muted tick labels, and a bold title with a short subtitle above the
 plot. Data is drawn in blue (and orange for a second series): a colorblind-
 safe pair from a validated reference palette. Everything that gives context
 rather than data (gridlines, reference lines, other groups) is gray, so the
-main message stands out.
+main message stands out. A warning the reader must not miss (such as sales left
+out of a chart) is red, always with a sign and words, never by color alone.
 
 matplotlib is imported only inside the one function that makes a figure, so
 importing this module stays fast (see the top of RealEstateMetrics.py).
@@ -32,6 +33,7 @@ _PLOT_STYLE = {
     "band": "#f0efec",            # a shaded reference range
     "context": "#b9b8b1",         # data shown for context, not the main message
     "context_dark": "#6f6e69",    # outlines and medians of context data
+    "warning": "#c0392b",         # what the reader must not miss (sales not drawn): never a data color
 }
 
 # The minus sign used in chart labels. A hyphen (-) is shorter and easy to miss

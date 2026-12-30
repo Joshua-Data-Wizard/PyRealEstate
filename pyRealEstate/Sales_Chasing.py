@@ -47,6 +47,7 @@ are kept, each with a ``DataQualityWarning``, and impossible inputs raise a
 
 import math
 import numbers
+import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, List, NamedTuple, Optional, Tuple
 
@@ -84,8 +85,10 @@ from ._plotting import (
     _add_title,
     _compact_dollars,
     _fit_title,
+    _join_with_dots,
     _new_axes,
     _number,
+    _plot_width_inches,
     _style_axes,
 )
 
@@ -204,6 +207,149 @@ class RatioConcentrationResult:
         """'8 sales (20.0%)'."""
         count = round(share * self.n_sales)
         return f"{count} sale{'' if count == 1 else 's'} ({100 * share:.1f}%)"
+
+    def plot(
+        self,
+        kind: str = "summary",
+        title: Optional[str] = None,
+        ax: Optional["matplotlib.axes.Axes"] = None,
+        show: bool = True,
+        *,
+        expected_curve: Optional[bool] = None,
+        show_all_ratios: bool = False,
+    ) -> None:
+        """
+        Chart the check: how many sales are bunched near one value, and how
+        all the sale ratios are spread (IAAO Standard on Ratio Studies 2026,
+        Appendix B.4).
+
+        The chart is written for readers who have not read the Standard, so
+        it can go straight into a report: the subtitle says what sales chasing
+        is and why it piles ratios up at 1.00 (where the value equals the
+        sale price), and a footnote says where the limit comes from. The
+        title states the verdict.
+
+        .. versionadded:: 0.3.2
+
+        Parameters
+        ----------
+        kind : {"summary", "histogram", "test"}, default "summary"
+            Which chart to draw:
+
+            * ``"test"``: the check itself. Each share (the sales within 2%
+              of the median ratio, and within 2% of 1.00) is a bar against a
+              dashed line at the limit, Table B.4.1's critical proportion
+              (32% for the default ``minimum_cod``). A bar reaching the line
+              calls for investigation.
+            * ``"histogram"``: every sale ratio, grouped to the nearest 0.01:
+              the sales the two ranges count in blue, the others in gray, the
+              ranges shaded and labeled with their share and verdict, and
+              B.4's bell curve (``expected_curve``).
+            * ``"summary"``: both in one figure, ``"test"`` above
+              ``"histogram"`` (without the curve unless asked for).
+        title : str, optional
+            Your own title instead of the default ("Sales chasing check:
+            <verdict>"). The subtitle then starts with the verdict, so the
+            chart still states it.
+        ax : matplotlib.axes.Axes, optional
+            Draw on these axes (e.g. one panel per stratum) instead of a new
+            figure, leaving your figure's colors alone. Only for
+            ``"histogram"`` and ``"test"``: ``"summary"`` has two panels and
+            always makes its own figure. On your axes the footnote and the
+            source line are left out, since they could land on another panel.
+        show : bool, default True
+            Display the chart. Use False to keep customizing it or to save it,
+            for example with ``plt.savefig("ratio_concentration.png",
+            dpi=300)``.
+        expected_curve : bool, optional
+            Keyword only. Draw B.4's bell curve on the histogram: the normal
+            distribution around the median ratio with a standard deviation of
+            1.25 x ``minimum_cod`` (Table B.4.1), in sales per bar, "the
+            tightest spread honest appraisal is likely to give". By default
+            it is drawn on ``"histogram"`` and not on ``"summary"``, whose
+            strip already compares each share with the limit; True or False
+            chooses for either.
+        show_all_ratios : bool, default False
+            Keyword only. Draw every ratio, however far from the others. By
+            default the histogram draws the ratios within 3 interquartile
+            ranges (IQRs) of the quartiles, and always those within 50% of
+            the median ratio. Any others are counted in a red note under the
+            chart, with arrows at its edges; they still count in the test.
+
+        Returns
+        -------
+        None
+            The chart is drawn on a new figure, or on ``ax``.
+            ``plt.gcf()`` returns the figure.
+
+        Raises
+        ------
+        ValueError
+            If ``kind`` is not "summary", "histogram" or "test"; if ``ax`` is
+            given with ``kind="summary"``; if ``expected_curve`` is not True,
+            False or None, or ``show_all_ratios`` not True or False; if
+            ``kind="test"`` is given ``expected_curve=True`` or
+            ``show_all_ratios=True`` (it draws no histogram); if the result has
+            no sales table; or if the histogram would need more than 2,000
+            bars (ratios spanning more than 20, as one mistyped value can make
+            with ``show_all_ratios=True``). The options are checked before
+            anything is drawn.
+
+        Notes
+        -----
+        **How to read it.** Honest appraisal leaves the ratios spread around
+        the median, roughly in a bell curve. Sales chasing sets the values of
+        the properties that sold at or near their sale prices, so their
+        ratios pile up at 1.00 (or around one value) and one of the shares
+        reaches the limit. Even the most uniform honest appraisal, with a
+        COD of 4% (B.4: "many valuers consider such a low standard deviation
+        ... to be unachievable"), puts only about 31.1% of the ratios within
+        2% of one value, so 32% or more makes sales chasing "a likely
+        conclusion". A higher ``minimum_cod`` gives a lower limit (8% gives
+        16%). B.4 also asks the reader to look for a second peak: "when the
+        distribution of ratios is bimodal or multimodal, similar significant
+        concentrations of ratios around these modes can indicate selective
+        revaluation". The histogram shows such a peak; the test counts only
+        the median and 1.00 (see ``Ratio_Concentration``).
+
+        **The chart supports the test; it doesn't replace it.**
+        "Visualizations aid in illustrating general patterns or trends but
+        should not be used to draw formal conclusions" (Section 6). So the
+        verdict is the test's, and it says "investigate": "further
+        investigation should be conducted before concluding that sales
+        chasing has occurred" (Table B.4.1). ``result.sales`` lists the sales
+        each range counts.
+
+        The bars are 0.01 wide and centered on whole hundredths, so ratios of
+        exactly 1.00 sit in the middle of a bar. The limits of what is drawn
+        (3 IQRs, 50% of the median) apply to the nearest bar: a ratio in the
+        same bar as one inside them is drawn too.
+
+        Examples
+        --------
+        >>> import matplotlib.pyplot as plt
+        >>> from pyRealEstate import Sales_Chasing as sc
+        >>> result = sc.Ratio_Concentration(sales["Sale_Price"], sales["Appraised_Value"])
+        >>> result.plot()                                 # the test above the histogram
+        >>> result.plot(kind="histogram")                 # one panel, with B.4's bell curve
+        >>> result.plot(title="Residential, 2026 roll", show=False)
+        >>> plt.savefig("ratio_concentration.png", dpi=300)
+        >>> result.plot(show_all_ratios=True)             # every ratio, however far out
+        >>> fig, (left, right) = plt.subplots(1, 2, figsize=(16, 5))
+        >>> result.plot(kind="histogram", ax=left, show=False)  # one panel of your own figure
+        """
+        import matplotlib.pyplot as plt  # imported here: slow to import (see RealEstateMetrics)
+
+        bars = _b4_check_plot_options(self, kind, ax, expected_curve, show_all_ratios)
+        curve = kind == "histogram" if expected_curve is None else bool(expected_curve)
+        if kind == "summary":
+            _b4_plot_summary(self, title, bars, curve)
+        elif kind == "histogram":
+            _b4_plot_histogram(self, title, ax, bars, curve)
+        else:
+            _b4_plot_test(self, title, ax)
+        if show:
+            plt.show()
 
 
 def _check_minimum_cod(minimum_cod: Any) -> None:
@@ -422,6 +568,425 @@ def Ratio_Concentration(y: np.ndarray, x: np.ndarray, minimum_cod: float = 4.0) 
         sales=pd.DataFrame({"Sale_Ratio": ratio, "Near_Median": near_median, "Near_100": near_100},
                            index=row_labels),
     )
+
+
+# ---------------------------------------------------------------------------
+# B.4's chart (RatioConcentrationResult.plot). The shared colors and layout are in _plotting.py.
+#
+# Every word on it is written for a reader who has not read the Standard, so the chart can go into a report: it says
+# what sales chasing is, what 1.00 means, what the limit means and where it comes from. The Standard is named once,
+# in the source line. The words are gathered here, so they can be read and changed in one place.
+# ---------------------------------------------------------------------------
+
+_B4_PLOT_KINDS = ("summary", "histogram", "test")
+_B4_BAR_WIDTH = 0.01  # one hundredth of ratio, each bar centered on a whole hundredth, so 1.00 sits mid-bar
+_B4_DRAWN_IQRS = 3  # the histogram draws the ratios within 3 IQRs of the quartiles (Appendix C uses 1.5 to trim) ...
+_B4_DRAWN_NEAR_MEDIAN = 0.5  # ... and always those within 50% of the median, even when most ratios are equal (IQR 0)
+_B4_MAX_BARS = 2000  # a span of 20 in ratio: wider (one mistyped value) is refused rather than drawn for minutes
+_B4_WIDE_INCHES = 6.5  # a narrower histogram (e.g. a panel of the caller's figure) has no room for the range labels
+
+_B4_PLOT_VERDICTS = {
+    _B4_INVESTIGATE: "ratios bunched too tightly, investigate",
+    _B4_NO_CONCENTRATION: "no unusual bunching of ratios",
+    _B4_NOT_ENOUGH_SALES: f"too few sales to judge ({_B4_MINIMUM_SALES} are needed)",
+}
+_B4_WHAT_IT_SHOWS = (
+    "Sales chasing is reappraising properties that sold at or near their sale prices. It piles their ratios up at "
+    "one value, often 1.00, where the value equals the sale price."
+)
+_B4_ROW_MEDIAN = "Within 2% of the median ratio ({low:.4f} to {high:.4f})"
+_B4_ROW_100 = "Within 2% of 1.00, where the value equals the sale price (0.98 to 1.02)"
+_B4_LIMIT = "limit {limit:g}%: {meaning}\n(if the lowest possible COD here is {cod:g}%)"
+_B4_LIMIT_MEANS = "reaching it is unlikely from honest appraisal"
+_B4_LIMIT_MEANS_FEW_SALES = f"applies from {_B4_MINIMUM_SALES} sales"
+_B4_STRIP_HEADING = "How many sales are bunched near one value?"
+_B4_HISTOGRAM_HEADING = "All sale ratios, grouped to the nearest 0.01"
+_B4_LEGEND_COUNTED = "Within 2% of the median ratio or of 1.00: the sales counted"
+_B4_LEGEND_OTHER = "Other sales"
+_B4_LEGEND_RANGES = "The two ranges counted"
+_B4_LEGEND_CURVE = "The tightest spread honest appraisal is likely to give (COD {cod:g}%)"
+_B4_LABEL_MEDIAN = "Within 2% of the median ratio ({median:.4f})"
+_B4_LABEL_100 = "Within 2% of 1.00 (value = sale price)"
+_B4_LABEL_BOTH = "Within 2% of the median ratio and of 1.00"
+_B4_LABEL_SHARE = "{count:,} sales, {share:.1f}%: {against}"
+_B4_RATIO_AXIS = "Sale ratio (appraised value \u00f7 sale price)"
+_B4_NOT_DRAWN = "\u26a0 {total:,} {sales} far from the others {are} not drawn ({where}); {they} still counted."
+_B4_WHERE_LIMIT_HEADING = "Where the {limit:g}% limit comes from"
+_B4_WHERE_LIMIT = (
+    "Even the most uniform honest appraisal, with a COD of {cod:g}%{remark}, puts only about {expected:.1f}% of "
+    "ratios within 2% of one value when they spread in a bell curve{curve}. So {limit:g}% or more is very unlikely "
+    "without sales chasing; where the lowest possible COD is higher, the limit is lower."
+)
+_B4_REMARK_AT_4 = " (which many appraisers consider out of reach, the Standard notes)"  # B.4, of its own example
+
+
+class _B4Bars(NamedTuple):
+    """The histogram's bars: their edges, which sales they draw, and how many fall below or above them."""
+
+    edges: np.ndarray
+    drawn: np.ndarray
+    below: int
+    above: int
+
+
+def _b4_check_plot_options(
+    result: RatioConcentrationResult,
+    kind: Any,
+    ax: Any,
+    expected_curve: Any,
+    show_all_ratios: Any,
+) -> Optional[_B4Bars]:
+    """
+    Check ``plot()``'s options before anything is drawn, and work out the
+    histogram's bars (None for ``kind="test"``, which has none): a ratio
+    span too wide to draw raises here, before a figure exists.
+    """
+    if kind not in _B4_PLOT_KINDS:
+        raise ValueError(f"kind must be 'summary', 'histogram' or 'test', not {kind!r}.")
+    if kind == "summary" and ax is not None:
+        raise ValueError(
+            "kind='summary' draws two panels in its own figure, so it cannot use ax. To draw on your own axes, "
+            "use kind='histogram' or kind='test'."
+        )
+    if expected_curve is not None and not isinstance(expected_curve, (bool, np.bool_)):
+        raise ValueError(
+            "expected_curve must be True, False or None (the default: drawn on kind='histogram', not on "
+            f"kind='summary'), not {expected_curve!r}."
+        )
+    if not isinstance(show_all_ratios, (bool, np.bool_)):
+        raise ValueError(f"show_all_ratios must be True or False, not {show_all_ratios!r}.")
+    if kind == "test" and (expected_curve or show_all_ratios):
+        raise ValueError(
+            "kind='test' draws no histogram, so expected_curve and show_all_ratios don't apply to it: use "
+            "kind='histogram' or kind='summary'."
+        )
+    if result.sales is None:
+        raise ValueError(
+            "This result has no sales table to draw: use the result Ratio_Concentration returns, which has one."
+        )
+    return None if kind == "test" else _b4_bars(result, bool(show_all_ratios))
+
+
+def _b4_bars(result: RatioConcentrationResult, show_all_ratios: bool) -> _B4Bars:
+    """
+    The histogram's bars, 0.01 wide and centered on whole hundredths. They
+    run from the bar holding the lowest ratio drawn to the bar holding the
+    highest (all the ratios, or those within 3 IQRs of the quartiles or 50%
+    of the median), and cover both ranges. Ratios beyond them are counted,
+    not drawn.
+    """
+    ratio = result.sales["Sale_Ratio"].to_numpy()
+    median = result.median_ratio
+    low, high = ratio.min(), ratio.max()
+    if not show_all_ratios:
+        q1, q3 = np.percentile(ratio, [25, 75])
+        spread = _B4_DRAWN_IQRS * (q3 - q1)
+        low = max(low, min(q1 - spread, median * (1 - _B4_DRAWN_NEAR_MEDIAN)))
+        high = min(high, max(q3 + spread, median * (1 + _B4_DRAWN_NEAR_MEDIAN)))
+    low = min(low, median * (1 - _B4_RANGE), 1 - _B4_RANGE)
+    high = max(high, median * (1 + _B4_RANGE), 1 + _B4_RANGE)
+
+    # The bars holding the lowest and highest: their centers, in whole hundredths (a half rounds up, so a ratio on
+    # the edge between two bars is in the upper one, as np.histogram counts it)
+    first = math.floor(low / _B4_BAR_WIDTH + 0.5)
+    last = math.floor(high / _B4_BAR_WIDTH + 0.5)
+    if last - first + 1 > _B4_MAX_BARS:
+        raise ValueError(
+            f"The ratios to draw run from {low:.2f} to {high:.2f}, which would need {last - first + 1:,} bars of "
+            f"0.01: more than {_B4_MAX_BARS:,}. Check the data for a mistyped value, or leave show_all_ratios "
+            "off: the chart then counts the ratios far from the others in a note."
+        )
+    edges = (np.arange(first, last + 2) - 0.5) * _B4_BAR_WIDTH
+    drawn = (ratio >= edges[0]) & (ratio < edges[-1])
+    return _B4Bars(edges, drawn, below=int(np.sum(ratio < edges[0])), above=int(np.sum(ratio >= edges[-1])))
+
+
+def _b4_add_title(
+    result: RatioConcentrationResult,
+    ax: "matplotlib.axes.Axes",
+    own_figure: bool,
+    title: Optional[str],
+    with_limit: bool,
+    offset: float,
+    with_shares: bool = False,
+) -> None:
+    """
+    The title (the verdict, or the caller's title), and the subtitle: what
+    sales chasing is, then the facts (with the limit when no strip shows
+    it, and the shares when no label on the chart does). A caller's title
+    moves the verdict to the subtitle's first line.
+    """
+    verdict = _B4_PLOT_VERDICTS.get(result.conclusion, result.conclusion)
+    facts = [f"{result.n_sales:,} sales", f"median ratio {result.median_ratio:.4f}", f"COD {result.cod:.2f}"]
+    if with_shares:
+        facts += [f"{100 * result.share_near_median:.1f}% within 2% of the median ratio",
+                  f"{100 * result.share_near_100:.1f}% within 2% of 1.00"]
+    if with_limit:
+        facts.append(f"limit {100 * result.critical_proportion:g}%, if the lowest possible COD here is "
+                     f"{result.minimum_cod:g}%")
+    lines = []
+    if title is None:
+        title = f"Sales chasing check: {verdict}"
+    else:
+        lines.append(verdict[0].upper() + verdict[1:])
+    width = max(40, int(_plot_width_inches(ax, own_figure) * 13))  # the subtitle's characters per line
+    lines += [textwrap.fill(_B4_WHAT_IT_SHOWS, width), _join_with_dots(facts, width)]
+    title, _ = _fit_title(ax, own_figure, title, [])
+    _add_title(ax, title, "\n".join(lines), offset=offset)
+
+
+def _b4_draw_test(result: RatioConcentrationResult, ax: "matplotlib.axes.Axes") -> None:
+    """The check: each share as a blue bar on a gray track, against a dashed line at the limit."""
+    style = _PLOT_STYLE
+    critical = 100 * result.critical_proportion
+    median = result.median_ratio
+    rows = [
+        (_B4_ROW_MEDIAN.format(low=median * (1 - _B4_RANGE), high=median * (1 + _B4_RANGE)),
+         result.share_near_median),
+        (_B4_ROW_100, result.share_near_100),
+    ]
+    track = max(2 * critical, 100 * max(share for _, share in rows) + 14)  # room for the share beside the limit
+    for row, (label, share) in enumerate(rows):
+        y = -row
+        ax.barh(y, track, height=0.34, color=style["band"], zorder=1)
+        (bar,) = ax.barh(y, 100 * share, height=0.34, color=style["blue"], zorder=2)
+        bar.set_gid("b4-share")
+        # The row's name on the left, its figures on the right, above the bar. The name sits on a patch of the
+        # background, so the limit line passes behind it instead of through its letters.
+        ax.annotate(label, xy=(0, y + 0.2), va="bottom", ha="left", fontsize=9, color=style["text"], zorder=4,
+                    bbox={"boxstyle": "square,pad=0.15", "facecolor": style["surface"], "edgecolor": "none"})
+        ax.annotate(f"{100 * share:.1f}%", xy=(track, y + 0.2), va="bottom", ha="right", fontsize=10,
+                    fontweight="bold", color=style["text"])
+        ax.annotate(f"{round(share * result.n_sales):,} of {result.n_sales:,} sales", xy=(track, y + 0.2),
+                    xytext=(-48, 0), textcoords="offset points", va="bottom", ha="right", fontsize=9,
+                    color=style["text_secondary"])
+    # The limit: a dashed line from below the last bar up to its label, over the bars, behind the rows' names
+    ax.vlines(critical, -len(rows) + 1 - 0.3, 0.6, colors=style["text_secondary"], linewidth=1.5,
+              linestyles=(0, (6, 4)), zorder=3, gid="b4-limit")
+    meaning = _B4_LIMIT_MEANS if result.conclusion != _B4_NOT_ENOUGH_SALES else _B4_LIMIT_MEANS_FEW_SALES
+    ax.annotate(_B4_LIMIT.format(limit=critical, meaning=meaning, cod=result.minimum_cod), xy=(critical, 0.62),
+                va="bottom", ha="left", fontsize=8.5, color=style["text_secondary"])
+    ax.set_xlim(0, track)
+    ax.set_ylim(-1.45, 1.3)
+    ax.set_yticks([])
+    ax.xaxis.set_major_formatter(lambda value, _: f"{value:.0f}%")
+    ax.set_xlabel("Share of all sales", color=style["text_secondary"], fontsize=9.5)
+    _style_axes(ax, grid_axis=None)
+    ax.spines["left"].set_visible(False)
+
+
+def _b4_draw_histogram(
+    result: RatioConcentrationResult,
+    ax: "matplotlib.axes.Axes",
+    bars: _B4Bars,
+    curve: bool,
+    label_ranges: bool,
+    counted_label: str,
+    legend_columns: int,
+) -> int:
+    """
+    Every drawn ratio in bars of 0.01: the sales the ranges count in blue,
+    the others in gray, stacked, so a bar cut by a range's edge is still
+    exact. The ranges are shaded (labeled with their share and verdict when
+    ``label_ranges``), B.4's bell curve drawn when ``curve``, a legend above,
+    and the sales not drawn counted in red. Returns the legend's rows.
+    """
+    import matplotlib.ticker  # imported here: slow to import (see RealEstateMetrics)
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    style = _PLOT_STYLE
+    ratio = result.sales["Sale_Ratio"].to_numpy()
+    counted = (result.sales["Near_Median"] | result.sales["Near_100"]).to_numpy()
+    _, _, containers = ax.hist(
+        [ratio[counted & bars.drawn], ratio[~counted & bars.drawn]], bins=bars.edges, stacked=True,
+        color=[style["blue"], style["context"]], edgecolor=style["surface"], linewidth=0.6, zorder=2,
+    )
+    for container, gid in zip(containers, ("b4-counted", "b4-other")):
+        for patch in container:
+            patch.set_gid(gid)
+    top = np.histogram(ratio[bars.drawn], bins=bars.edges)[0].max()
+
+    median, n_sales = result.median_ratio, result.n_sales
+    if curve:  # sales per bar under a normal distribution, Table B.4.1's standard deviation (1.25 x the COD)
+        sd = median * _B4_SD_PER_COD * result.minimum_cod / 100
+        x = np.linspace(bars.edges[0], bars.edges[-1], 800)
+        y = n_sales * _B4_BAR_WIDTH * np.exp(-0.5 * ((x - median) / sd) ** 2) / (sd * math.sqrt(2 * math.pi))
+        ax.plot(x, y, color=style["orange"], linewidth=2, zorder=3, gid="b4-expected-curve")
+        top = max(top, y.max())
+    ax.set_xlim(bars.edges[0] - _B4_BAR_WIDTH, bars.edges[-1] + _B4_BAR_WIDTH)  # a little room, no bars in it
+    ax.set_ylim(0, top * (1.34 if label_ranges else 1.12))
+
+    # The ranges: shaded, one when they coincide (a median of 1.00)
+    ranges = [("median", median * (1 - _B4_RANGE), median * (1 + _B4_RANGE), result.share_near_median),
+              ("100", 1 - _B4_RANGE, 1 + _B4_RANGE, result.share_near_100)]
+    if abs(ranges[0][1] - ranges[1][1]) < 0.0005:
+        ranges = [("both", 1 - _B4_RANGE, 1 + _B4_RANGE, max(result.share_near_median, result.share_near_100))]
+    for _, low, high, _ in ranges:
+        ax.axvspan(low, high, color=style["band"], zorder=0, linewidth=0, gid="b4-range")
+    if label_ranges:
+        _b4_label_ranges(result, ax, ranges, top * 1.05)
+
+    handles = [Patch(color=style["blue"], label=counted_label), Patch(color=style["context"], label=_B4_LEGEND_OTHER),
+               Patch(color=style["band"], label=_B4_LEGEND_RANGES)]
+    if curve:
+        handles.append(Line2D([], [], color=style["orange"], linewidth=2,
+                              label=_B4_LEGEND_CURVE.format(cod=result.minimum_cod)))
+    columns = min(legend_columns, len(handles))
+    ax.legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=columns, frameon=False, fontsize=8.5,
+              labelcolor=style["text_secondary"], handlelength=1.4, borderaxespad=0.3)
+
+    ax.set_xlabel(_B4_RATIO_AXIS, color=style["text_secondary"], fontsize=9.5)
+    ax.set_ylabel("Number of sales", color=style["text_secondary"], fontsize=9.5)
+    ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+    _style_axes(ax, grid_axis="y")
+    _b4_note_not_drawn(ax, bars)
+    return math.ceil(len(handles) / columns)
+
+
+def _b4_label_ranges(result: RatioConcentrationResult, ax: "matplotlib.axes.Axes", ranges: list, y: float) -> None:
+    """
+    Each range's share and verdict, at the top of the plot, pointing away
+    from the other range so the two never overlap (and inward at an edge).
+    """
+    style = _PLOT_STYLE
+    critical = result.critical_proportion
+    x_low, x_high = ax.get_xlim()
+    for name, low, high, share in ranges:
+        if result.conclusion == _B4_NOT_ENOUGH_SALES:
+            against = f"no limit below {_B4_MINIMUM_SALES} sales"
+        else:
+            relation = "at or above" if share >= critical else "below"
+            against = f"{relation} the {100 * critical:g}% limit"
+        heading = {"median": _B4_LABEL_MEDIAN.format(median=result.median_ratio), "100": _B4_LABEL_100,
+                   "both": _B4_LABEL_BOTH}[name]
+        text = heading + "\n" + _B4_LABEL_SHARE.format(count=round(share * result.n_sales), share=100 * share,
+                                                       against=against)
+        if name == "both":
+            x, align = (low + high) / 2, "center"
+        else:
+            other = [r for r in ranges if r[0] != name][0]
+            outward_left = low < other[1]  # the range on the left points left, the one on the right points right
+            if outward_left and (low - x_low) / (x_high - x_low) < 0.3:
+                outward_left = False  # too near the left edge: point inward
+            elif not outward_left and (x_high - high) / (x_high - x_low) < 0.3:
+                outward_left = True  # too near the right edge: point inward
+            x, align = (low, "right") if outward_left else (high, "left")
+        shift = {"right": -4, "left": 4, "center": 0}[align]
+        ax.annotate(text, xy=(x, y), xytext=(shift, 0), textcoords="offset points", ha=align, va="bottom",
+                    fontsize=8.5, color=style["text"])
+
+
+def _b4_note_not_drawn(ax: "matplotlib.axes.Axes", bars: _B4Bars) -> None:
+    """
+    The sales beyond the bars, never hidden silently: red arrows at the
+    plot's top corners and a red line under the axis label, wrapped to the
+    plot's width.
+    """
+    if not (bars.below or bars.above):
+        return
+    color = _PLOT_STYLE["warning"]
+    for count, x, align, shift, text in ((bars.below, 0, "left", 3, f"\u2190 {bars.below:,}"),
+                                         (bars.above, 1, "right", -3, f"{bars.above:,} \u2192")):
+        if count:
+            ax.annotate(text, xy=(x, 1), xycoords="axes fraction", xytext=(shift, -4), textcoords="offset points",
+                        ha=align, va="top", fontsize=9, fontweight="bold", color=color, gid="b4-not-drawn-arrow")
+    total = bars.below + bars.above
+    where = [f"{bars.below:,} below {bars.edges[0] + _B4_BAR_WIDTH / 2:.2f}" if bars.below else "",
+             f"{bars.above:,} above {bars.edges[-1] - _B4_BAR_WIDTH / 2:.2f}" if bars.above else ""]
+    note = _B4_NOT_DRAWN.format(total=total, sales="sales" if total > 1 else "sale", are="are" if total > 1 else "is",
+                                where=", ".join(part for part in where if part),
+                                they="they are" if total > 1 else "it is")
+    ax.set_xlabel(ax.get_xlabel() + "\n ", color=_PLOT_STYLE["text_secondary"], fontsize=9.5)  # a line for the note
+    width = max(40, int(_plot_width_inches(ax, True) * 12))
+    ax.annotate(textwrap.fill(note, width), xy=(0, 0), xycoords=("axes fraction", ax.xaxis.label), xytext=(0, 1),
+                textcoords="offset points", ha="left", va="bottom", fontsize=9, fontweight="bold", color=color,
+                gid="b4-not-drawn")
+
+
+def _b4_add_footnote(result: RatioConcentrationResult, ax: "matplotlib.axes.Axes", curve: bool) -> None:
+    """
+    Where the limit comes from, under the chart, then the source line (own
+    figure only), filled in from the result so it is right for any
+    ``minimum_cod``. Every claim is B.4's.
+    """
+    style = _PLOT_STYLE
+    limit = 100 * result.critical_proportion
+    text = _B4_WHERE_LIMIT.format(
+        cod=result.minimum_cod, remark=_B4_REMARK_AT_4 if result.minimum_cod == 4 else "",
+        expected=100 * result.expected_proportion, curve=" (the orange curve)" if curve else "", limit=limit,
+    )
+    heading = ax.annotate(_B4_WHERE_LIMIT_HEADING.format(limit=limit), xy=(0, 0),
+                          xycoords=("axes fraction", ax.xaxis.label), xytext=(0, -6), textcoords="offset points",
+                          ha="left", va="top", fontsize=8.5, fontweight="bold", color=style["text_secondary"],
+                          gid="b4-where-limit")
+    body = ax.annotate(textwrap.fill(text, max(40, int(_plot_width_inches(ax, True) * 14.5))), xy=(0, 0),
+                       xycoords=("axes fraction", heading), xytext=(0, -2), textcoords="offset points", ha="left",
+                       va="top", fontsize=8.5, color=style["text_secondary"], gid="b4-where-limit")
+    _add_source_note(ax, "B.4", below=body)
+
+
+def _b4_plot_summary(
+    result: RatioConcentrationResult, title: Optional[str], bars: _B4Bars, curve: bool
+) -> None:
+    """``plot(kind="summary")``: the test above the histogram, in one figure of its own."""
+    import matplotlib.pyplot as plt  # imported here: slow to import (see RealEstateMetrics)
+
+    style = _PLOT_STYLE
+    figure = plt.figure(figsize=(9, 7.6), layout="constrained")
+    figure.set_facecolor(style["surface"])
+    test_ax, ratios_ax = figure.subplots(2, 1, height_ratios=[1.15, 3])
+    for ax in (test_ax, ratios_ax):
+        ax.set_facecolor(style["surface"])
+
+    _b4_draw_test(result, test_ax)
+    test_ax.annotate(_B4_STRIP_HEADING, xy=(0, 1), xycoords="axes fraction", xytext=(0, 6), textcoords="offset points",
+                     ha="left", va="bottom", fontsize=10.5, fontweight="bold", color=style["text"])
+    _b4_add_title(result, test_ax, True, title, with_limit=False, offset=4 + 26)  # 26: room for the heading
+
+    legend_rows = _b4_draw_histogram(result, ratios_ax, bars, curve, label_ranges=False,
+                                     counted_label=_B4_LEGEND_COUNTED + " above", legend_columns=2 if curve else 3)
+    ratios_ax.annotate(_B4_HISTOGRAM_HEADING, xy=(0, 1), xycoords="axes fraction",
+                       xytext=(0, 6 + 14 * legend_rows), textcoords="offset points", ha="left", va="bottom",
+                       fontsize=10.5, fontweight="bold", color=style["text"])
+    _b4_add_footnote(result, ratios_ax, curve)
+
+
+def _b4_plot_histogram(
+    result: RatioConcentrationResult,
+    title: Optional[str],
+    ax: Optional["matplotlib.axes.Axes"],
+    bars: _B4Bars,
+    curve: bool,
+) -> None:
+    """
+    ``plot(kind="histogram")``: the ratios alone, each range labeled with
+    its share and verdict. A narrow panel (of the caller's figure) has no
+    room for those labels: the subtitle gives the shares, and the legend
+    is one column.
+    """
+    own_figure = ax is None
+    if own_figure:
+        ax = _new_axes(figsize=(9, 6.0))
+    wide = _plot_width_inches(ax, own_figure) >= _B4_WIDE_INCHES
+    legend_rows = _b4_draw_histogram(result, ax, bars, curve, label_ranges=wide, counted_label=_B4_LEGEND_COUNTED,
+                                     legend_columns=2 if wide else 1)
+    _b4_add_title(result, ax, own_figure, title, with_limit=True, offset=6 + 14 * legend_rows, with_shares=not wide)
+    if own_figure:
+        _b4_add_footnote(result, ax, curve)
+
+
+def _b4_plot_test(
+    result: RatioConcentrationResult, title: Optional[str], ax: Optional["matplotlib.axes.Axes"]
+) -> None:
+    """``plot(kind="test")``: the strip alone."""
+    own_figure = ax is None
+    if own_figure:
+        ax = _new_axes(figsize=(9, 4.4))
+    _b4_draw_test(result, ax)
+    _b4_add_title(result, ax, own_figure, title, with_limit=False, offset=4)
+    if own_figure:
+        _b4_add_footnote(result, ax, curve=False)
 
 
 # ---------------------------------------------------------------------------
@@ -868,15 +1433,16 @@ def _label_two_boxes(ax: "matplotlib.axes.Axes", tested_label: str, reference_la
     ax.set_ylim(0.4, 2.75)
 
 
-def _add_source_note(ax: "matplotlib.axes.Axes", technique: str) -> None:
+def _add_source_note(ax: "matplotlib.axes.Axes", technique: str, below: Optional[Any] = None) -> None:
     """
     The source, right-aligned with the plot, just below the axis label
     (anchored to the label itself, so the two never overlap, whatever the
-    font). Only on the library's own figures: on the caller's axes it could
-    land on another panel.
+    font), or below ``below`` (e.g. B.4's footnote). Only on the library's
+    own figures: on the caller's axes it could land on another panel.
     """
+    anchor = ax.xaxis.label if below is None else below
     ax.annotate(f"IAAO Standard on Ratio Studies (2026), Appendix {technique}", xy=(1, 0),
-                xycoords=("axes fraction", ax.xaxis.label), xytext=(0, -3), textcoords="offset points",
+                xycoords=("axes fraction", anchor), xytext=(0, -3), textcoords="offset points",
                 ha="right", va="top", fontsize=7.5, color=_PLOT_STYLE["muted"])
 
 
