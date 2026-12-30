@@ -257,6 +257,11 @@ class RatioConcentrationResult:
             ``"histogram"`` and ``"test"``: ``"summary"`` has two panels and
             always makes its own figure. On your axes the footnote and the
             source line are left out, since they could land on another panel.
+            On axes narrower than about 6.5 inches the histogram gives the
+            shares in its subtitle instead of beside the ranges; narrower than
+            about 7 inches ``"test"`` names its rows briefly ("Within 2% of
+            1.00 (value = sale price)"). ``"test"`` needs axes of about 4.5 by
+            1.5 inches: on smaller ones its texts crowd each other.
         show : bool, default True
             Display the chart. Use False to keep customizing it or to save it,
             for example with ``plt.savefig("ratio_concentration.png",
@@ -735,39 +740,71 @@ def _b4_add_title(
     _add_title(ax, title, "\n".join(lines), offset=offset)
 
 
-def _b4_draw_test(result: RatioConcentrationResult, ax: "matplotlib.axes.Axes") -> None:
-    """The check: each share as a blue bar on a gray track, against a dashed line at the limit."""
+def _b4_draw_test(result: RatioConcentrationResult, ax: "matplotlib.axes.Axes", own_figure: bool) -> None:
+    """
+    The check: each share as a blue bar on a gray track, against a dashed
+    line at the limit.
+
+    The texts are placed in points from what they label, not in data units,
+    so their spacing holds on a panel of any height: each row's name and
+    figures 3 points above its bar, the limit's label 4.5 points above the
+    top row's name, and the dashed line from below the bars up to that
+    label. On a narrow panel the rows get the short names of the
+    histogram's labels, so each name stays on one line beside its figures.
+    """
     style = _PLOT_STYLE
     critical = 100 * result.critical_proportion
     median = result.median_ratio
-    rows = [
+    rows = [  # each row: its name, its short name (for a narrow panel) and its share
         (_B4_ROW_MEDIAN.format(low=median * (1 - _B4_RANGE), high=median * (1 + _B4_RANGE)),
-         result.share_near_median),
-        (_B4_ROW_100, result.share_near_100),
+         _B4_LABEL_MEDIAN.format(median=median), result.share_near_median),
+        (_B4_ROW_100, _B4_LABEL_100, result.share_near_100),
     ]
-    track = max(2 * critical, 100 * max(share for _, share in rows) + 14)  # room for the share beside the limit
-    for row, (label, share) in enumerate(rows):
+    track = max(2 * critical, 100 * max(share for _, _, share in rows) + 14)  # room for the share beside the limit
+    counts = [f"{round(share * result.n_sales):,} of {result.n_sales:,} sales" for _, _, share in rows]
+    # Do the names fit? Their room is the plot's width, less the figures (the count, then 48 points for the share)
+    # and a gap of 0.3 inches, at about 14.5 characters per inch (their size, 9 points).
+    figures_inches = max(len(count) for count in counts) / 14.5 + 48 / 72
+    room = (_plot_width_inches(ax, own_figure) - figures_inches - 0.3) * 14.5
+    narrow = max(len(name) for name, _, _ in rows) > room
+    bar_height = 0.34
+    names = []
+    for row, ((name, short_name, share), count) in enumerate(zip(rows, counts)):
         y = -row
-        ax.barh(y, track, height=0.34, color=style["band"], zorder=1)
-        (bar,) = ax.barh(y, 100 * share, height=0.34, color=style["blue"], zorder=2)
+        ax.barh(y, track, height=bar_height, color=style["band"], zorder=1)
+        (bar,) = ax.barh(y, 100 * share, height=bar_height, color=style["blue"], zorder=2)
         bar.set_gid("b4-share")
-        # The row's name on the left, its figures on the right, above the bar. The name sits on a patch of the
-        # background, so the limit line passes behind it instead of through its letters.
-        ax.annotate(label, xy=(0, y + 0.2), va="bottom", ha="left", fontsize=9, color=style["text"], zorder=4,
-                    bbox={"boxstyle": "square,pad=0.15", "facecolor": style["surface"], "edgecolor": "none"})
-        ax.annotate(f"{100 * share:.1f}%", xy=(track, y + 0.2), va="bottom", ha="right", fontsize=10,
-                    fontweight="bold", color=style["text"])
-        ax.annotate(f"{round(share * result.n_sales):,} of {result.n_sales:,} sales", xy=(track, y + 0.2),
-                    xytext=(-48, 0), textcoords="offset points", va="bottom", ha="right", fontsize=9,
-                    color=style["text_secondary"])
-    # The limit: a dashed line from below the last bar up to its label, over the bars, behind the rows' names
-    ax.vlines(critical, -len(rows) + 1 - 0.3, 0.6, colors=style["text_secondary"], linewidth=1.5,
-              linestyles=(0, (6, 4)), zorder=3, gid="b4-limit")
+        # The row's name on the left and its figures on the right, 3 points above the bar's top. The name sits on a
+        # patch of the background (1.35 points around its letters), so the limit line passes behind it instead of
+        # through them; the patch stays 1.65 points clear of the bar.
+        bar_top = y + bar_height / 2
+        names.append(ax.annotate(
+            short_name if narrow else name, xy=(0, bar_top), xytext=(0, 3), textcoords="offset points",
+            va="bottom", ha="left", fontsize=9, color=style["text"], zorder=4,
+            bbox={"boxstyle": "square,pad=0.15", "facecolor": style["surface"], "edgecolor": "none"},
+        ))
+        ax.annotate(f"{100 * share:.1f}%", xy=(track, bar_top), xytext=(0, 3), textcoords="offset points",
+                    va="bottom", ha="right", fontsize=10, fontweight="bold", color=style["text"])
+        ax.annotate(count, xy=(track, bar_top), xytext=(-48, 3), textcoords="offset points", va="bottom",
+                    ha="right", fontsize=9, color=style["text_secondary"])
+    # The limit's label: x at the limit, y 4.5 points above the top of the top row's name (a pair of coordinate
+    # systems: x in data, y as a fraction of the name's height, 1 at its top)
     meaning = _B4_LIMIT_MEANS if result.conclusion != _B4_NOT_ENOUGH_SALES else _B4_LIMIT_MEANS_FEW_SALES
-    ax.annotate(_B4_LIMIT.format(limit=critical, meaning=meaning, cod=result.minimum_cod), xy=(critical, 0.62),
-                va="bottom", ha="left", fontsize=8.5, color=style["text_secondary"])
+    limit_label = ax.annotate(
+        _B4_LIMIT.format(limit=critical, meaning=meaning, cod=result.minimum_cod), xy=(critical, 1),
+        xycoords=("data", names[0]), xytext=(0, 4.5), textcoords="offset points", va="bottom", ha="left",
+        fontsize=8.5, color=style["text_secondary"],
+    )
+    # The limit's dashed line, from below the last bar up to the bottom of its label, over the bars and behind the
+    # rows' names. It is drawn as an arrow without a head, whose two ends can each have their own coordinates.
+    limit_line = ax.annotate(
+        "", xy=(critical, -len(rows) + 1 - 0.3), xytext=(critical, 0), textcoords=("data", limit_label), zorder=3,
+        arrowprops={"arrowstyle": "-", "color": style["text_secondary"], "linewidth": 1.5,
+                    "linestyle": (0, (6, 4)), "shrinkA": 0, "shrinkB": 0},
+    )
+    limit_line.set_gid("b4-limit")
     ax.set_xlim(0, track)
-    ax.set_ylim(-1.45, 1.3)
+    ax.set_ylim(-1.45, 1.4)
     ax.set_yticks([])
     ax.xaxis.set_major_formatter(lambda value, _: f"{value:.0f}%")
     ax.set_xlabel("Share of all sales", color=style["text_secondary"], fontsize=9.5)
@@ -933,13 +970,14 @@ def _b4_plot_summary(
     import matplotlib.pyplot as plt  # imported here: slow to import (see RealEstateMetrics)
 
     style = _PLOT_STYLE
-    figure = plt.figure(figsize=(9, 7.6), layout="constrained")
+    # The strip's height: room for its texts, which are sized in points (see _b4_draw_test)
+    figure = plt.figure(figsize=(9, 7.9), layout="constrained")
     figure.set_facecolor(style["surface"])
-    test_ax, ratios_ax = figure.subplots(2, 1, height_ratios=[1.15, 3])
+    test_ax, ratios_ax = figure.subplots(2, 1, height_ratios=[1.45, 3])
     for ax in (test_ax, ratios_ax):
         ax.set_facecolor(style["surface"])
 
-    _b4_draw_test(result, test_ax)
+    _b4_draw_test(result, test_ax, True)
     test_ax.annotate(_B4_STRIP_HEADING, xy=(0, 1), xycoords="axes fraction", xytext=(0, 6), textcoords="offset points",
                      ha="left", va="bottom", fontsize=10.5, fontweight="bold", color=style["text"])
     _b4_add_title(result, test_ax, True, title, with_limit=False, offset=4 + 26)  # 26: room for the heading
@@ -983,7 +1021,7 @@ def _b4_plot_test(
     own_figure = ax is None
     if own_figure:
         ax = _new_axes(figsize=(9, 4.4))
-    _b4_draw_test(result, ax)
+    _b4_draw_test(result, ax, own_figure)
     _b4_add_title(result, ax, own_figure, title, with_limit=False, offset=4)
     if own_figure:
         _b4_add_footnote(result, ax, curve=False)
