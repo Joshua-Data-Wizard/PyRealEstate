@@ -210,8 +210,6 @@ print(rem.Mann_Whitney(y, x, sales["Is_Condo"]))        # are two groups (condos
 ### Sales chasing (Appendix B)
 
 ```python
-sc.Ratio_Concentration(y, x)                     # B.4: ratios bunched too tightly to be honest appraisal?
-
 changes = sc.Value_Change_Comparison(parcels["Prior_Value"], parcels["Current_Value"], parcels["Sold"])
 print(changes)                                   # B.1: did sold parcels' values change more than unsold ones'?
 changes.plot()                                   # the chart below
@@ -219,11 +217,18 @@ changes.plot()                                   # the chart below
 sc.Unit_Value_Comparison(parcels["Current_Value"], parcels["Living_Area"], parcels["Sold"])  # B.2: value per sq ft
 
 sc.Split_Sample_Comparison(sales["Adjusted_Price"], x, sales["Sale_Date"], "2026-01-01")   # B.3: before vs after
+
+concentration = sc.Ratio_Concentration(y, x)     # B.4: ratios bunched too tightly to be honest appraisal?
+concentration.plot()                             # how many sales sit near one value, and every ratio
+concentration.sales[concentration.sales["Near_100"]]  # the sales within 2% of 1.00: the ones to check first
 ```
 
 ![Box plots of the value changes of sold and unsold parcels: the sold parcels' median change is far outside the tolerance around the unsold parcels'](https://raw.githubusercontent.com/Joshua-Data-Wizard/PyRealEstate/main/docs/images/sales_chasing_value_change.png)
 
-*Made-up data: sold parcels revalued about 11%, unsold ones about 4%.* The other two techniques, B.5 and B.6, use the
+*Made-up data: sold parcels revalued about 11%, unsold ones about 4%.* 📊 B.1 to B.4 each draw a chart, and the
+wiki's [Sales Chasing](https://github.com/Joshua-Data-Wizard/PyRealEstate/wiki/Sales-Chasing) page shows them all,
+with how to read each one. B.4 needs only your ratio study's sales, and its `sales` table lists the sales near the
+median ratio and near 1.00, so you know where to start looking. The other two techniques, B.5 and B.6, use the
 ratio-study functions above; the `Sales_Chasing` module's documentation explains how.
 
 ### Time trending
